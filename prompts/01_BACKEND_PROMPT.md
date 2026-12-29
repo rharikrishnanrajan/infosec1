@@ -1,34 +1,34 @@
-# Prompt: Build the Infoveri backend (Rust, Axum)
+# Prompt: Build the Infosec backend (Rust, Axum)
 
-Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\Infoveri`** open as the workspace, and work only in **`D:\Infoveri\backend`**. Read `docs/API_CONTRACT.md` first: it is the exact API you must implement. Deployment (Docker, Kubernetes, Jenkins) is handled by a separate prompt, so do not create those files here.
+Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\infosec`** open as the workspace, and work only in **`D:\infosec\backend`**. Read `docs/API_CONTRACT.md` first if present (if missing, stop and ask for it before inventing endpoints): it is the exact API you must implement. Deployment (Docker, Kubernetes, Jenkins) is handled separately, so do not create those files here.
 
 ---
 
 ## Role and goal
 
-You are a senior Rust backend engineer. Build the backend for **Infoveri**, a secure document management system for legal and investigation documents (cases, evidence, versions, approvals, audit trail). Work in the Cargo project in `D:\Infoveri\backend`. Do the work in the steps listed under "Order of work", and make sure the project compiles and starts after each step.
+You are a senior Rust backend engineer. Build the backend for **Infosec**, a secure document management system for legal and investigation documents (cases, evidence, versions, approvals, audit trail). Work in the Cargo project in `D:\infosec\backend`. Do the work in the steps listed under "Order of work", and make sure the project compiles and starts after each step.
 
 ## Stack and environment
 
-- **Rust** stable, Cargo, crate `infoveri-backend` in `D:\Infoveri\backend` (create it; if Java files are there, report them and ask before removing).
+- **Rust** stable, Cargo, crate `infosec-backend` in `D:\infosec\backend`.
 - **axum**, **tokio**, **tower-http**, **sqlx** (Postgres, rustls, no ORM), **reqwest** (rustls), **serde**, **jsonwebtoken**, **bcrypt**, **aes-gcm**, **sha2**, **rand**, **validator**, **lettre**, **infer** (file type), **utoipa** with **utoipa-swagger-ui**, **tracing**, **metrics-exporter-prometheus**, **thiserror**. Check current compatible versions before adding. Commit `Cargo.lock`.
 - The database is Supabase project `cobiuuizvfloffsapjeq`. The schema is created by `sql/infoveri_supabase.sql`, which I run by hand. Do NOT create or alter database objects and do not run migrations.
 - The backend connects as the `postgres` role. The Rust (Leptos) frontend calls only this backend.
 
 ## Configuration (environment variables only; no secrets in code or Git)
 
-All real values live in **`D:\Infoveri\.env`** (git-ignored; never read it into the chat or output). Load it locally with `dotenvy`; Docker Compose uses `env_file`, Kubernetes a Secret. Use only the names below. Add missing names, empty, to `.env.example`. Never print, log or commit values.
+All real values live in **`D:\infosec\backend\.env`** (git-ignored; never read it into the chat or output). Load it locally with `dotenvy`; Docker Compose uses `env_file`, Kubernetes a Secret. Use only the names below. Add missing names, with safe placeholders or empty values, to `backend/.env.example`. Never print, log or commit values.
 
 | Variable | Purpose |
 |---|---|
 | `APP_ENV` | `dev` locally, `prod` in Kubernetes |
 | `DATABASE_URL` | Supabase Session pooler string (port 5432) with `sslmode=require` |
-| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET` | Storage REST API (`https://cobiuuizvfloffsapjeq.supabase.co`, bucket `documents`). The backend uses only the **secret** key; the publishable key is not used by the backend or the frontend. |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET` | Storage REST API (`https://cobiuuizvfloffsapjeq.supabase.co`, bucket `documents`). The backend uses only the **secret** key; the publishable key (`SUPABASE_PUBLISHABLE_KEY`, if present in `.env`) is not used by the backend. |
 | `JWT_SECRET` | HS256 signing key, base64, at least 32 bytes |
 | `FILE_ENCRYPTION_ACTIVE_KEY_ID` | id of the key used for new files, for example `k1` |
 | `FILE_ENCRYPTION_KEY_<ID>` | one variable per key, base64 of exactly 32 random bytes, for example `FILE_ENCRYPTION_KEY_K1` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first-run bootstrap of the first admin (the database starts empty); remove afterwards |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | email (optional in dev; log links instead) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | email (optional in dev; log links instead) |
 | `APP_FRONTEND_URL`, `APP_CORS_ALLOWED_ORIGINS` | email links and CORS (`http://localhost:5173` in dev) |
 | `SWAGGER_ENABLED` | `false` in production |
 | `APP_LEGAL_TERMS_VERSION`, `APP_LEGAL_PRIVACY_VERSION` | current versions of the legal documents, for example `1.0` |
@@ -79,15 +79,15 @@ SQLx mapping notes:
 
 ### 1. Authentication and authorization
 - Login `POST /api/auth/login` (email or badge ID plus password). BCrypt for passwords. Reject DISABLED and INVITED users. Count failed logins; lock the account for 15 minutes after 5 failures.
-- Stateless JWT (HS256, `app.jwt.secret`). Claims: user id, role. Filter validates the token on every request.
+- Stateless JWT (HS256, `JWT_SECRET`). Claims: user id, role. Middleware/extractor validates the token on every request.
 - `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`. The reset token is random, only its SHA-256 hash is stored, it expires in 30 minutes and is single-use. Do not reveal whether an email exists. For now, log the reset link to the console (email sending comes later).
 - Change password and store/update the user's `signing_public_key` and `key_fingerprint` (`PUT /api/users/me`, `PUT /api/users/me/signing-key`).
-- **First admin bootstrap:** on startup, if there are no users and `app.bootstrap.admin-email` and `app.bootstrap.admin-password` are set, create an ACTIVE ADMIN user. Do nothing otherwise.
+- **First admin bootstrap:** on startup, if there are no users and `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set, create an ACTIVE ADMIN user. Do nothing otherwise.
 - Authentication as an axum extractor and role checks through `AccessPolicy` on every handler. Return JSON errors: 401 for not signed in, 403 for no permission (and write an audit entry for denied access to a case or document).
-- CORS from `app.cors.allowed-origins`. Security headers on. CSRF off (stateless JWT).
+- CORS from `APP_CORS_ALLOWED_ORIGINS`. Security headers on. CSRF off (stateless JWT).
 - **Legal acceptance gate:** see section 8. Login returns `legalAccepted`.
 
-### 2. Roles and access rules (defaults, keep them in one `AccessPolicy` class)
+### 2. Roles and access rules (defaults, keep them in one `AccessPolicy` module)
 - **ADMIN:** manages users, departments and retention policies; can see all cases.
 - **AUDITOR:** read-only access to cases, documents (metadata and files), audit log and reports; no changes.
 - **Case access:** a user can open a case if they are the lead officer, a row in `case_members` exists, or they are ADMIN or AUDITOR.
@@ -102,7 +102,7 @@ Implement every endpoint in `docs/API_CONTRACT.md` exactly (paths, methods, fiel
 
 ### 4. Document upload, encrypted storage and download (the most important flow)
 - Accept PDF, JPEG, PNG, TXT, DOC and DOCX only. Check the real type with `infer` on the **plaintext** (inspect the ZIP entries for DOCX; validate TXT as UTF-8), not only the extension or the client's content type. Max 50 MB.
-- **Upload pipeline:** read the multipart stream once, computing **SHA-256 of the plaintext** and its size. At the same time, encrypt it in the Infoveri file format (section 7) into a temporary file in `std::env::temp_dir()` (use the `tempfile` crate) (delete it in a `finally`), then upload that encrypted file to the private Supabase bucket with `reqwest` (streaming body), the secret key, and `Content-Type: application/octet-stream`. Never keep whole files in memory.
+- **Upload pipeline:** read the multipart stream once, computing **SHA-256 of the plaintext** and its size. At the same time, encrypt it in the Infosec file format (section 7) into a temporary file in `std::env::temp_dir()` (use the `tempfile` crate so it is cleaned up on drop), then upload that encrypted file to the private Supabase bucket with `reqwest` (streaming body), the secret key, and `Content-Type: application/octet-stream`. Never keep whole files in memory.
 - **Object name:** `{caseId}/{documentId}/v{versionNo}.ive`. Do **not** put the original file name, the title or the file type in the storage path. The original name stays in `document_versions.file_name` in the database.
 - In one database transaction: create the `documents` row (if new) and the `document_versions` row (`sha256` and `size_bytes` describe the **original plaintext**, `storage_path` is the object name), and set `current_version_id`. Generate the document and version UUIDs in the application before the upload, so the encryption can bind to the storage path. If the database step fails after the upload, delete the uploaded object; if the upload fails, write nothing to the database.
 - **Search text:** extract text for full-text search (`extracted_text`) from PDF, DOCX and TXT at upload time (`pdf-extract`, `zip` with `quick-xml`; legacy DOC is not indexed), **except for SECRET documents**, which are not indexed by content (only by title and tags). Say so in the README.
@@ -114,13 +114,13 @@ Implement every endpoint in `docs/API_CONTRACT.md` exactly (paths, methods, fiel
 - A single `AppError` type implementing `IntoResponse` with a consistent error JSON (`timestamp`, `status`, `error`, `message`, `path`). No stack traces or SQL in responses.
 - `validator` on all request DTOs. Pagination everywhere lists can grow.
 - Swagger UI at `/swagger-ui.html` with JWT bearer auth configured, restricted to ADMIN, disabled when `SWAGGER_ENABLED=false`.
-- Health and metrics routes: `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` and `/actuator/prometheus` (paths kept for deployment); secure everything except health.
-- Tests: unit tests for `AccessPolicy`, the SHA-256 and storage-path logic, JWT creation/validation and signature verification. Add controller or integration tests for login and a case-access check (put storage and mail behind traits and use fakes).
+- Health and metrics routes: `/health`, `/health/live`, `/health/ready`, and `/metrics` (Prometheus); secure everything except health.
+- Tests: unit tests for `AccessPolicy`, the SHA-256 and storage-path logic, JWT creation/validation and signature verification. Add handler or integration tests for login and a case-access check (put storage and mail behind traits and use fakes).
 - Write a `README.md` with how to set the environment variables, run with `cargo run`, create the first admin, and call the API from Swagger.
 
 ### 6. Email and rate limiting
-- Use `lettre` with STARTTLS. `SMTP_USERNAME` and `MAIL_FROM` are `harikrishnan290604@gmail.com`; `SMTP_PASSWORD` is a Google app password set only in `.env`. Templates (text and HTML) for invite and password reset. See `05_EMAIL_SMTP_PROMPT.md`.
-- Rate-limit `POST /auth/login`, `/auth/forgot-password` and `/auth/reset-password` per IP and per identifier (`tower_governor` or a small in-memory limiter behind a trait so it can move to Redis later). Return 429 with a `Retry-After` header.
+- Use `lettre` with STARTTLS. `SMTP_USERNAME` and `SMTP_FROM` are `harikrishnan290604@gmail.com`; `SMTP_PASSWORD` is a Google app password set only in `backend/.env`. Templates (text and HTML) for invite and password reset. See `05_EMAIL_SMTP_PROMPT.md`.
+- Rate-limit `POST /api/auth/login`, `/api/auth/forgot-password` and `/api/auth/reset-password` per IP and per identifier (`tower_governor` or a small in-memory limiter behind a trait so it can move to Redis later). Return 429 with a `Retry-After` header.
 - Limit upload and request sizes (`DefaultBodyLimit`).
 - Add a request correlation ID (header `X-Request-Id`) to logs and error responses. Log in a structured way, without personal data or secrets.
 
@@ -150,16 +150,16 @@ rest         : chunks 0..k, each = AES-256-GCM ciphertext || 16-byte tag
 - Document in the README: how to generate a key (`openssl rand -base64 32`, or PowerShell `[Convert]::ToBase64String((1..32 | % { Get-Random -Maximum 256 }))` is acceptable only for development; prefer a cryptographically secure generator), how to rotate (add a new key, switch the active id, keep old keys), that **losing every copy of a key makes the files that use it permanently unrecoverable** (keep an offline backup outside Git), and that Supabase also encrypts at rest, so this is a second, independent layer.
 
 ### 8. Terms and privacy acceptance
-- Config: `APP_LEGAL_TERMS_VERSION`, `APP_LEGAL_PRIVACY_VERSION`. The legal texts are in `D:\Infoveri\legal\` (do not edit them).
-- `GET /legal/status`: the caller's acceptance of the **current** versions, found by looking for the latest `audit_log` entry with `action = 'TERMS_ACCEPTED'` for the user whose `details->>'termsVersion'` and `details->>'privacyVersion'` match the current versions. No database table change is needed.
-- `POST /legal/accept`: accept only the current versions (reject others with 400). Write the audit entry through the audit service, with `details` = `{termsVersion, privacyVersion}` and the IP address.
-- Enforce the gate described in `docs/API_CONTRACT.md`, in one place (a filter or interceptor). A new version of either document means users must accept again.
+- Config: `APP_LEGAL_TERMS_VERSION`, `APP_LEGAL_PRIVACY_VERSION`. The legal texts are in `D:\infosec\legal\` (do not edit them; if missing, ask for them).
+- `GET /api/legal/status`: the caller's acceptance of the **current** versions, found by looking for the latest `audit_log` entry with `action = 'TERMS_ACCEPTED'` for the user whose `details->>'termsVersion'` and `details->>'privacyVersion'` match the current versions. No database table change is needed.
+- `POST /api/legal/accept`: accept only the current versions (reject others with 400). Write the audit entry through the audit service, with `details` = `{termsVersion, privacyVersion}` and the IP address.
+- Enforce the gate described in `docs/API_CONTRACT.md`, in one place (an Axum middleware layer). A new version of either document means users must accept again.
 
 ## Order of work
 
-1. **Dependencies and configuration:** Cargo dependencies, the typed `Config` (dev and prod), `.env.example` at the project root, `.gitignore` entries. The app must start against the database with no schema errors.
-2. **Entities and repositories** for all 14 tables, with the enum, array, jsonb and inet mappings above. a startup test must confirm every query matches the schema.
-3. **Security foundation:** JWT, login, `/auth/me`, password reset, admin bootstrap (inactive when the admin exists), `AccessPolicy`, audit service (SQLx), global error handling, paging and error conventions, the legal gate (section 8).
+1. **Dependencies and configuration:** Cargo dependencies, the typed `Config` (dev and prod), `backend/.env.example`, `.gitignore` entries. The app must start against the database with no schema errors.
+2. **Entities and repositories** for all 14 tables, with the enum, array, jsonb and inet mappings above. A startup test must confirm every query matches the schema.
+3. **Security foundation:** JWT, login, `/api/auth/me`, password reset, admin bootstrap (inactive when the admin exists), `AccessPolicy`, audit service (SQLx), global error handling, paging and error conventions, the legal gate (section 8).
 4. **Users, departments, profile, cases and members.**
 5. **File encryption module** (section 7) with its unit tests, **then** the storage service and the document flow (section 4): upload, versions, download, integrity verification, signing.
 6. **Shares, comments, approvals, legal holds, retention policies, notifications.**
@@ -167,16 +167,16 @@ rest         : chunks 0..k, each = AES-256-GCM ciphertext || 16-byte tag
 8. **Email, rate limiting, scheduled jobs (share-expiry notices).**
 9. **Tests, Swagger and README.**
 
-After each step: run `cargo fmt --check, cargo clippy -- -D warnings, cargo test`, fix errors, and give me a short summary of what changed, what to test, and which contract endpoints now work. Stop and ask me if something in this prompt conflicts with the crate APIs, the database, or `docs/API_CONTRACT.md`, rather than guessing silently.
+After each step: run `cargo fmt --check; cargo clippy -- -D warnings; cargo test`, fix errors, and give me a short summary of what changed, what to test, and which contract endpoints now work. Stop and ask me if something in this prompt conflicts with the crate APIs, the database, or `docs/API_CONTRACT.md`, rather than guessing silently.
 
 ## Rules
 
 - Do not modify the database schema. If you think a table, column or index is missing, list the exact change you recommend and wait.
-- Do not put secrets in code, logs, tests or the README, and do not open or print `D:\Infoveri\.env`.
+- Do not put secrets in code, logs, tests or the README, and do not open or print `D:\infosec\backend\.env`.
 - Do not write cryptography code beyond what section 7 specifies.
 - Never offer endpoints that edit or delete `audit_log` rows or the content of `document_versions`.
-- Keep code in clear modules: `config`, `security`, `crypto`, `domain` (entities), `repository` (SQLx queries), `service`, `web` (controllers and DTOs), `storage`, `audit`, `legal`.
-- Prefer constructor injection, records for DTOs, and small focused classes.
+- Keep code in clear modules: `config`, `security`, `crypto`, `domain` (entities), `repository` (SQLx queries), `service`, `web` (handlers and DTOs), `storage`, `audit`, `legal`.
+- Prefer constructor injection, structs for DTOs, and small focused functions.
 
 ## Done when
 

@@ -1,12 +1,12 @@
-# Prompt: Build the Infoveri frontend (Rust, Leptos)
+# Prompt: Build the Infosec frontend (Rust, Leptos)
 
-Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\Infoveri`** open as the workspace, and work only in **`D:\Infoveri\frontend`**. Before you start, read `docs/DESIGN.md` (design tokens and rules) and `docs/API_CONTRACT.md` (the exact API). There are **no reference images**: the written screen specs in this prompt and `docs/DESIGN.md` are the design. Docker, Kubernetes and Jenkins are handled by a separate prompt, so do not create those files here.
+Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\infosec`** open as the workspace, and work only in **`D:\infosec\frontend`**. Before you start, read `docs/DESIGN.md` (design tokens and rules) and `docs/API_CONTRACT.md` (the exact API) if present (if missing, stop and ask for them). There are **no reference images**: the written screen specs in this prompt and `docs/DESIGN.md` are the design. Deployment (Docker, Kubernetes and Jenkins) is handled separately, so do not create those files here.
 
 ---
 
 ## Role and goal
 
-You are a senior frontend engineer. Build the **entire frontend of Infoveri**, a secure document management web app for legal and investigation documents (cases, documents with versions, approvals, audit trail), as a Rust (Leptos, WebAssembly) application for desktop and mobile. It calls the Infoveri Rust (Axum) backend and nothing else.
+You are a senior frontend engineer. Build the **entire frontend of Infosec**, a secure document management web app for legal and investigation documents (cases, documents with versions, approvals, audit trail), as a Rust (Leptos, WebAssembly) application for desktop and mobile. It calls the Infosec Rust (Axum) backend and nothing else.
 
 ## Sources of truth
 
@@ -28,7 +28,7 @@ You are a senior frontend engineer. Build the **entire frontend of Infoveri**, a
 ## Configuration
 
 - One build-time value, `API_BASE_URL` (read with `option_env!`, default `/api`). Never put a secret in the frontend.
-- Trunk serves on port 5173 and proxies `/api` to `http://localhost:8080/api` (`Trunk.toml`).
+- Trunk serves on port 5173 and proxies `/api` to `http://127.0.0.1:3000/api` (`Trunk.toml`).
 
 ## Application structure
 
@@ -45,7 +45,7 @@ styles/         Tailwind and tokens
 
 ## Layout and responsiveness
 
-- **Desktop (768 px and up):** sidebar (248 px) plus top bar (breadcrumb "Infoveri / Page" and the notification bell) plus content. Sidebar items, in order, with role-based visibility: Dashboard, Cases, Documents (sub-items Approvals and Shared with me), Search, Audit log, Reports, Retention, Users and roles; then the user block (initials avatar, name, role) with Profile and **Log out** at the bottom. Audit log and Reports show for ADMIN and AUDITOR only. Users and roles shows for ADMIN only. Active item: purple fill, cyan bar on the left.
+- **Desktop (768 px and up):** sidebar (248 px) plus top bar (breadcrumb "Infosec / Page" and the notification bell) plus content. Sidebar items, in order, with role-based visibility: Dashboard, Cases, Documents (sub-items Approvals and Shared with me), Search, Audit log, Reports, Retention, Users and roles; then the user block (initials avatar, name, role) with Profile and **Log out** at the bottom. Audit log and Reports show for ADMIN and AUDITOR only. Users and roles shows for ADMIN only. Active item: purple fill, cyan bar on the left.
 - **Mobile (below 768 px):** top bar with logo and bell, and a bottom navigation (Dashboard, Cases, Documents, Search, Audit) plus a **More** sheet for everything else (Approvals, Shared with me, Reports, Retention, Users and roles, Profile, Terms, Privacy, Log out). Flex rows stack into one column, buttons stay inline and grow to share the row, stat cards go two per row, table header rows are hidden and each row becomes label and value pairs, inputs are full width, buttons are at least 44 px high.
 - Test at 390 px, 768 px and 1440 px.
 
@@ -55,8 +55,8 @@ Every list screen has loading skeletons, an empty state and an error state. Ever
 
 | # | Screen and route | Layout and content |
 |---|---|---|
-| 1 | **Loading** (shown during the session check) | Full-screen `#050505` with a soft purple radial glow. Centered logo icon (about 210 px desktop, 150 px mobile) with a slow pulse and a faint cyan glow. Under it "Info" in white and "veri" in cyan (46 px bold desktop, 34 px mobile), then "SECURE DOCUMENT MANAGEMENT" in small muted capitals with wide letter spacing. A 4 px progress bar (purple to cyan) that slides, the line "Verifying secure connection…" (`role="status"`), and a footer "Encrypted storage · SHA-256 verified · Every action audited". No animation under reduced motion. |
-| 2 | **Login** `/login` | Desktop: two halves. Left: hero with a diagonal gradient from `#3B0A6B` to `#050505`, small cyan label INFOVERI, heading "Legal and investigation documents, protected end to end", a short paragraph, three feature lines (role-based access per case; SHA-256 integrity checks and digital signatures; hash-chained audit log). Right: a 400 px card titled "Sign in" with fields "Email or badge ID" and "Password" (show and hide toggle), a primary "Sign in" button, a "Forgot password?" link, the note "Access is logged and monitored.", and small links Terms and Privacy. Mobile: compact hero on top, the form below. Show server errors (invalid credentials, locked account) inline. |
+| 1 | **Loading** (shown during the session check) | Full-screen `#050505` with a soft purple radial glow. Centered logo icon (about 210 px desktop, 150 px mobile) with a slow pulse and a faint cyan glow. Under it "Info" in white and "sec" in cyan (46 px bold desktop, 34 px mobile), then "SECURE DOCUMENT MANAGEMENT" in small muted capitals with wide letter spacing. A 4 px progress bar (purple to cyan) that slides, the line "Verifying secure connection…" (`role="status"`), and a footer "Encrypted storage · SHA-256 verified · Every action audited". No animation under reduced motion. |
+| 2 | **Login** `/login` | Desktop: two halves. Left: hero with a diagonal gradient from `#3B0A6B` to `#050505`, small cyan label INFOSEC, heading "Legal and investigation documents, protected end to end", a short paragraph, three feature lines (role-based access per case; SHA-256 integrity checks and digital signatures; hash-chained audit log). Right: a 400 px card titled "Sign in" with fields "Email or badge ID" and "Password" (show and hide toggle), a primary "Sign in" button, a "Forgot password?" link, the note "Access is logged and monitored.", and small links Terms and Privacy. Mobile: compact hero on top, the form below. Show server errors (invalid credentials, locked account) inline. |
 | 3 | **Reset password** `/forgot-password`, `/reset-password?token=` | Centered logo and a 400 px card. Request: email field, "Send reset link", "Back to sign in". The page always shows the same confirmation message, whether or not the email exists. Reset: new password and confirm fields with a strength hint, "Set password". The same page sets the first password from an invite link. |
 | 4 | **Accept terms** `/accept-terms` | Shown after login while `legalAccepted` is false. Centered card "Before you continue": a two-line summary, links to the Terms and the Privacy Policy (open in a new tab), a checkbox "I have read and agree to the Terms and Conditions and the Privacy Policy", a primary "Continue" button disabled until checked, and a "Log out" link. On Continue, call `POST /legal/accept` with the versions from `GET /legal/status`. The route guard sends every protected route here until accepted. |
 | 5 | **Dashboard** `/` | Title and subtitle, a search input on the right. Four stat cards (Active cases, Documents, Pending approvals, Integrity checks): muted label above a 32 px number. Below, two columns: a "Recent documents" card (2/3 width) as a table of title, type and classification tag, and a "Recent activity" card (1/3 width) with short lines such as "[Officer] uploaded FR-118 v2". |
@@ -79,7 +79,7 @@ Every list screen has loading skeletons, an empty state and an error state. Ever
 
 ## Legal pages
 
-- The legal documents are written in `D:\Infoveri\legal\` (`TERMS_AND_CONDITIONS.md`, `PRIVACY_POLICY.md`). Do not edit them.
+- The legal documents are written in `D:\infosec\legal\` (`TERMS_AND_CONDITIONS.md`, `PRIVACY_POLICY.md`). Do not edit them (if missing, ask for them before copying).
 - Copy them at build time with Trunk: `<link data-trunk rel="copy-dir" href="../legal" data-target-path="legal">`.
 - Public routes `/terms` and `/privacy` fetch the Markdown from `/legal/...` and render it with `pulldown-cmark` (no raw HTML), with a readable layout, a table of contents for long documents, a "last updated" line, and a print button. Both are reachable without logging in.
 - Links to Terms and Privacy appear on the login page, the accept-terms screen, the profile page, the mobile More sheet, and a small footer.
@@ -107,7 +107,7 @@ Every list screen has loading skeletons, an empty state and an error state. Ever
 
 ## Order of work
 
-1. **Foundation:** Trunk and Leptos project in `D:\Infoveri\frontend` (keep what exists report any existing React files and ask before removing them), Tailwind theme from `docs/DESIGN.md`, fonts, router, providers, API client, auth context.
+1. **Foundation:** Trunk and Leptos project in `D:\infosec\frontend` (keep existing Rust/Leptos files), Tailwind theme from `docs/DESIGN.md`, fonts, router, providers, API client, auth context.
 2. **Shared components** with an internal preview page at `/dev/components` (development only).
 3. **Layouts:** desktop shell, mobile shell, auth layout, loading screen.
 4. **Auth and legal:** Login, Reset password, Accept terms, Terms and Privacy pages, Error pages, Profile.
@@ -124,7 +124,7 @@ After each step: run clippy, tests and `trunk build --release`, check the result
 - Do not copy placeholder text or sample numbers from the specs into the app.
 - No inline styles or one-off colors; use the theme tokens. If a value is missing, add it to the theme and tell me.
 - Do not invent features or screens that are not listed here.
-- Do not store secrets or tokens in `localStorage`, code, or logs. Do not open or print `D:\Infoveri\.env`.
+- Do not store secrets or tokens in `localStorage`, code, or logs. Do not open or print `D:\infosec\backend\.env`.
 - Keep components small, clearly named, and reused wherever a pattern repeats.
 
 ## Done when
