@@ -1,0 +1,23 @@
+# Rust / Cargo build artifacts
+/target/
+**/target/
+
+# Trunk / WASM frontend build output
+/frontend/dist/
+dist/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# JetBrains / RustRover IDE files
+.idea/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+*.log
