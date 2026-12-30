@@ -1,4 +1,5 @@
 use crate::error::AppError;
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PAGE_SIZE: i64 = 20;
@@ -108,6 +109,51 @@ pub fn total_pages(total: i64, size: i64) -> i64 {
     }
 }
 
+/// Parses an ISO-8601 timestamp or a `YYYY-MM-DD` date used by filters. Date-only values
+/// span the whole UTC day (start of day for `from`, end of day for `to`).
+pub fn parse_date_bound(raw: &str, field: &str, end_of_day: bool) -> Result<DateTime<Utc>, AppError> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(AppError::validation(field, "Invalid date"));
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
+        return Ok(dt.with_timezone(&Utc));
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+        let naive = if end_of_day {
+            date.and_hms_nano_opt(23, 59, 59, 999_999_999)
+        } else {
+            date.and_hms_opt(0, 0, 0)
+        }
+        .ok_or_else(|| AppError::validation(field, "Invalid date"))?;
+        return Ok(Utc.from_utc_datetime(&naive));
+    }
+    Err(AppError::validation(
+        field,
+        "Use an ISO-8601 date/time or YYYY-MM-DD",
+    ))
+}
+
+pub fn parse_date_range(
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), AppError> {
+    let from = from
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| parse_date_bound(s, "from", false))
+        .transpose()?;
+    let to = to
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| parse_date_bound(s, "to", true))
+        .transpose()?;
+    if let (Some(f), Some(t)) = (from, to) {
+        if f > t {
+            return Err(AppError::validation("from", "The start date must be before the end date"));
+        }
+    }
+    Ok((from, to))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +183,18 @@ mod tests {
         let p: Page<i32> = Page::new(vec![1, 2], 0, 20, 42);
         assert_eq!(p.total_pages, 3);
         assert_eq!(Page::<i32>::new(vec![], 0, 20, 0).total_pages, 0);
+    }
+
+    #[test]
+    fn date_bound_parsing() {
+        let from = parse_date_bound("2026-01-02", "from", false).unwrap();
+        assert_eq!(from.to_rfc3339(), "2026-01-02T00:00:00+00:00");
+        let to = parse_date_bound("2026-01-02", "to", true).unwrap();
+        assert_eq!(to.to_rfc3339(), "2026-01-02T23:59:59.999999999+00:00");
+        let exact = parse_date_bound("2026-01-02T03:04:05Z", "from", false).unwrap();
+        assert_eq!(exact.to_rfc3339(), "2026-01-02T03:04:05+00:00");
+        assert!(parse_date_bound("not-a-date", "from", false).is_err());
+        assert!(parse_date_range(Some("2026-02-01"), Some("2026-01-01")).is_err());
+        assert!(parse_date_range(Some(""), None).unwrap().0.is_none());
     }
 }

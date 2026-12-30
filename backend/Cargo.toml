@@ -54,7 +54,8 @@ utoipa-swagger-ui = { version = "8.1", features = ["axum", "vendored"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 validator = { version = "0.18", features = ["derive"] }
 zeroize = "1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# Pinned to the zip 2.x API expected by utoipa-swagger-ui 8.1's build script.
+zip = { version = "=2.2.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -1,7 +1,10 @@
 pub mod access;
+pub mod auth_service;
 pub mod document_service;
 pub mod file_validation;
 pub mod notification_service;
+pub mod schema;
+pub mod share_expiry;
 pub mod token_service;
 
 pub use access::{

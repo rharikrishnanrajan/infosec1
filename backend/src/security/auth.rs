@@ -142,3 +142,33 @@ pub async fn require_admin_extension(
     }
     Ok(next.run(req).await)
 }
+
+/// Middleware for operational/admin-only surfaces (metrics, Swagger): requires a valid
+/// token, the current legal acceptance and the ADMIN role.
+pub async fn require_auth_legal_admin(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let user = authenticate_request(&state, &req).await?;
+    if user.role != UserRole::Admin {
+        return Err(AppError::forbidden("Administrator access required"));
+    }
+    let accepted = state
+        .audit
+        .latest_legal_acceptance(
+            user.id,
+            &state.config.legal_terms_version,
+            &state.config.legal_privacy_version,
+        )
+        .await?;
+    if accepted.is_none() {
+        return Ok(AppError::forbidden_code(
+            "You must accept the Terms and Conditions and Privacy Policy to continue",
+            "LEGAL_ACCEPTANCE_REQUIRED",
+        )
+        .into_response());
+    }
+    req.extensions_mut().insert(user);
+    Ok(next.run(req).await)
+}
