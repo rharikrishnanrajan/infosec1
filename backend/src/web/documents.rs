@@ -14,7 +14,8 @@ use crate::service::document_service::{
     NewDocumentInput, NewVersionInput, RawSpool,
 };
 use crate::state::AppState;
-use crate::web::extract::{ApiJson, ApiPath};
+use crate::web::common::{Page, PageQuery};
+use crate::web::extract::{ApiJson, ApiPath, ApiQuery};
 use axum::body::Body;
 use axum::extract::multipart::{Multipart, MultipartRejection};
 use axum::extract::State;
@@ -749,32 +750,53 @@ pub async fn update_document(
     Ok(Json(build_document_detail(&state, &updated_ctx).await?))
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionsQuery {
+    pub page: Option<i64>,
+    pub size: Option<i64>,
+}
+
 pub async fn list_versions(
     State(state): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
-) -> Result<Json<Vec<VersionDto>>, AppError> {
+    ApiQuery(query): ApiQuery<VersionsQuery>,
+) -> Result<Json<Page<VersionDto>>, AppError> {
     let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 =
+        sqlx::query_scalar("select count(*)::bigint from document_versions where document_id = $1")
+            .bind(document_id)
+            .fetch_one(&state.pool)
+            .await?;
     let rows = sqlx::query_as::<_, VersionJoinRow>(
         "select v.*, up.full_name as uploaded_by_name, sg.full_name as signed_by_name \
          from document_versions v \
          left join users up on up.id = v.uploaded_by \
          left join users sg on sg.id = v.signed_by \
-         where v.document_id = $1 order by v.version_no desc",
+         where v.document_id = $1 order by v.version_no desc limit $2 offset $3",
     )
     .bind(document_id)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
     let current = ctx.doc.current_version_id;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| {
-                let is_current = Some(r.version.id) == current;
-                r.into_dto(is_current)
-            })
-            .collect(),
-    ))
+    let content = rows
+        .into_iter()
+        .map(|r| {
+            let is_current = Some(r.version.id) == current;
+            r.into_dto(is_current)
+        })
+        .collect();
+    Ok(Json(Page::new(content, page, size, total)))
 }
 
 pub fn content_disposition(file_name: &str) -> String {
@@ -1092,22 +1114,43 @@ pub struct CommentDto {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentsQuery {
+    pub page: Option<i64>,
+    pub size: Option<i64>,
+}
+
 pub async fn list_comments(
     State(state): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
-) -> Result<Json<Vec<CommentDto>>, AppError> {
+    ApiQuery(query): ApiQuery<CommentsQuery>,
+) -> Result<Json<Page<CommentDto>>, AppError> {
     load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 =
+        sqlx::query_scalar("select count(*)::bigint from document_comments where document_id = $1")
+            .bind(document_id)
+            .fetch_one(&state.pool)
+            .await?;
     let rows = sqlx::query_as::<_, CommentDto>(
         "select c.id, c.document_id, c.user_id, u.full_name as user_name, c.body, c.created_at \
          from document_comments c join users u on u.id = c.user_id \
-         where c.document_id = $1 order by c.created_at asc limit 1000",
+         where c.document_id = $1 order by c.created_at asc limit $2 offset $3",
     )
     .bind(document_id)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(Page::new(rows, page, size, total)))
 }
 
 #[derive(Debug, Deserialize, Validate)]

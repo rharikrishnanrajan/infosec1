@@ -6,7 +6,8 @@ use crate::security::auth::{AuthUser, ClientIp};
 use crate::service::access::load_document_for_user;
 use crate::service::notification_service;
 use crate::state::AppState;
-use crate::web::extract::{ApiJson, ApiPath};
+use crate::web::common::{Page, PageQuery};
+use crate::web::extract::{ApiJson, ApiPath, ApiQuery};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
@@ -173,18 +174,38 @@ pub async fn create_share(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SharesQuery {
+    pub page: Option<i64>,
+    pub size: Option<i64>,
+}
+
 pub async fn list_shares(
     State(state): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
-) -> Result<Json<Vec<ShareDto>>, AppError> {
+    ApiQuery(query): ApiQuery<SharesQuery>,
+) -> Result<Json<Page<ShareDto>>, AppError> {
     let ctx = load_document_for_user(&state, &user, &ClientIp(ip), document_id).await?;
     if !ctx.can_share {
         return Err(AppError::forbidden(
             "You do not have permission to view shares for this document",
         ));
     }
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*)::bigint from document_shares where document_id = $1 and revoked_at is null",
+    )
+    .bind(document_id)
+    .fetch_one(&state.pool)
+    .await?;
     let rows = sqlx::query_as::<_, ShareDto>(
         "select s.id, s.document_id, s.shared_with, u.full_name as shared_with_name, \
            u.email as shared_with_email, s.shared_by, sb.full_name as shared_by_name, \
@@ -193,12 +214,14 @@ pub async fn list_shares(
          join users u on u.id = s.shared_with \
          left join users sb on sb.id = s.shared_by \
          where s.document_id = $1 and s.revoked_at is null \
-         order by s.created_at desc limit 500",
+         order by s.created_at desc limit $2 offset $3",
     )
     .bind(document_id)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(Page::new(rows, page, size, total)))
 }
 
 pub async fn revoke_share(
@@ -263,11 +286,40 @@ pub struct WithMeDto {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SharesWithMeQuery {
+    pub page: Option<i64>,
+    pub size: Option<i64>,
+}
+
 pub async fn shares_with_me(
     State(state): State<AppState>,
     user: AuthUser,
-) -> Result<Json<Vec<WithMeDto>>, AppError> {
+    ApiQuery(query): ApiQuery<SharesWithMeQuery>,
+) -> Result<Json<Page<WithMeDto>>, AppError> {
     let admin_auditor = state.policy.has_global_secret_clearance(user.role);
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*)::bigint from document_shares s \
+         join documents d on d.id = s.document_id \
+         join cases c on c.id = d.case_id \
+         where s.shared_with = $1 and s.revoked_at is null \
+           and (s.expires_at is null or s.expires_at > now()) \
+           and (d.classification <> 'SECRET' or $2 \
+                or c.lead_officer_id = $1 \
+                or exists (select 1 from case_members cm \
+                           where cm.case_id = d.case_id and cm.user_id = $1 and cm.access = 'EDIT'))",
+    )
+    .bind(user.id)
+    .bind(admin_auditor)
+    .fetch_one(&state.pool)
+    .await?;
     let rows = sqlx::query_as::<_, WithMeDto>(
         "select s.id as share_id, d.id as document_id, d.title, c.id as case_id, \
            c.case_number, d.doc_type, d.classification, s.access, s.shared_by, \
@@ -282,11 +334,13 @@ pub async fn shares_with_me(
                 or c.lead_officer_id = $1 \
                 or exists (select 1 from case_members cm \
                            where cm.case_id = d.case_id and cm.user_id = $1 and cm.access = 'EDIT')) \
-         order by s.created_at desc limit 500",
+         order by s.created_at desc limit $3 offset $4",
     )
     .bind(user.id)
     .bind(admin_auditor)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(Page::new(rows, page, size, total)))
 }

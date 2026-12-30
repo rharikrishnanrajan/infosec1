@@ -2,6 +2,7 @@ use crate::domain::Notification;
 use crate::error::AppError;
 use crate::security::auth::AuthUser;
 use crate::state::AppState;
+use crate::web::common::{Page, PageQuery};
 use crate::web::extract::{ApiPath, ApiQuery};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -14,6 +15,8 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct NotificationQuery {
     pub unread: Option<bool>,
+    pub page: Option<i64>,
+    pub size: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,18 +48,38 @@ pub async fn list_notifications(
     State(state): State<AppState>,
     user: AuthUser,
     ApiQuery(query): ApiQuery<NotificationQuery>,
-) -> Result<Json<Vec<NotificationDto>>, AppError> {
+) -> Result<Json<Page<NotificationDto>>, AppError> {
     let unread_only = query.unread.unwrap_or(false);
-    let rows = sqlx::query_as::<_, Notification>(
-        "select * from notifications where user_id = $1 \
-           and (not $2 or read_at is null) \
-         order by created_at desc limit 200",
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*)::bigint from notifications where user_id = $1 and (not $2 or read_at is null)",
     )
     .bind(user.id)
     .bind(unread_only)
+    .fetch_one(&state.pool)
+    .await?;
+    let rows = sqlx::query_as::<_, Notification>(
+        "select * from notifications where user_id = $1 \
+           and (not $2 or read_at is null) \
+         order by created_at desc limit $3 offset $4",
+    )
+    .bind(user.id)
+    .bind(unread_only)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows.into_iter().map(NotificationDto::from).collect()))
+    Ok(Json(Page::new(
+        rows.into_iter().map(NotificationDto::from).collect(),
+        page,
+        size,
+        total,
+    )))
 }
 
 pub async fn mark_notification_read(

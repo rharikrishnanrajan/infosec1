@@ -6,6 +6,7 @@ use crate::security::auth::{AuthUser, ClientIp};
 use crate::service::access::load_document_for_user;
 use crate::service::notification_service;
 use crate::state::AppState;
+use crate::web::common::{Page, PageQuery};
 use crate::web::extract::{ApiJson, ApiPath, ApiQuery};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -51,17 +52,38 @@ fn compute_can_decide(
             .can_decide_approval(user.role, user.id, reviewer_id)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalsQuery {
     pub status: Option<ApprovalStatus>,
+    pub page: Option<i64>,
+    pub size: Option<i64>,
 }
+
+const APPROVALS_BASE: &str = "from approvals a \
+    join documents d on d.id = a.document_id \
+    join cases c on c.id = d.case_id \
+    join document_versions v on v.id = a.version_id \
+    left join users rq on rq.id = a.requested_by \
+    left join users rv on rv.id = a.reviewer_id \
+    where a.status = $2 \
+      and ($3 or a.requested_by = $1 or a.reviewer_id = $1 \
+           or (a.reviewer_id is null and $4)) \
+      and ($5 or c.lead_officer_id = $1 \
+           or exists (select 1 from case_members cm where cm.case_id = d.case_id and cm.user_id = $1) \
+           or exists (select 1 from document_shares s where s.document_id = d.id \
+                      and s.shared_with = $1 and s.revoked_at is null \
+                      and (s.expires_at is null or s.expires_at > now()))) \
+      and (d.classification <> 'SECRET' or $6 \
+           or c.lead_officer_id = $1 \
+           or exists (select 1 from case_members cm2 where cm2.case_id = d.case_id \
+                      and cm2.user_id = $1 and cm2.access = 'EDIT'))";
 
 pub async fn list_approvals(
     State(state): State<AppState>,
     user: AuthUser,
     ApiQuery(query): ApiQuery<ApprovalsQuery>,
-) -> Result<Json<Vec<ApprovalDto>>, AppError> {
+) -> Result<Json<Page<ApprovalDto>>, AppError> {
     let status = query.status.unwrap_or(ApprovalStatus::Pending);
     if status == ApprovalStatus::NotRequested {
         return Err(AppError::validation(
@@ -72,37 +94,37 @@ pub async fn list_approvals(
     let admin = state.policy.can_manage_all_approvals(user.role);
     let can_approve = state.policy.can_approve(user.role);
     let see_all = state.policy.can_see_all_cases(user.role);
-    let rows = sqlx::query_as::<_, ApprovalDto>(
+    let secret_cleared = state.policy.has_global_secret_clearance(user.role);
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*)::bigint {APPROVALS_BASE}"))
+        .bind(user.id)
+        .bind(status)
+        .bind(admin)
+        .bind(can_approve)
+        .bind(see_all)
+        .bind(secret_cleared)
+        .fetch_one(&state.pool)
+        .await?;
+    let rows = sqlx::query_as::<_, ApprovalDto>(&format!(
         "select a.id, a.document_id, d.title as document_title, d.case_id, c.case_number, \
            a.version_id, v.version_no, a.requested_by, rq.full_name as requested_by_name, \
            a.reviewer_id, rv.full_name as reviewer_name, a.status, a.comment, \
-           a.requested_at, a.decided_at \
-         from approvals a \
-         join documents d on d.id = a.document_id \
-         join cases c on c.id = d.case_id \
-         join document_versions v on v.id = a.version_id \
-         left join users rq on rq.id = a.requested_by \
-         left join users rv on rv.id = a.reviewer_id \
-         where a.status = $2 \
-           and ($3 or a.requested_by = $1 or a.reviewer_id = $1 \
-                or (a.reviewer_id is null and $4)) \
-           and ($5 or c.lead_officer_id = $1 \
-                or exists (select 1 from case_members cm where cm.case_id = d.case_id and cm.user_id = $1) \
-                or exists (select 1 from document_shares s where s.document_id = d.id \
-                           and s.shared_with = $1 and s.revoked_at is null \
-                           and (s.expires_at is null or s.expires_at > now()))) \
-           and (d.classification <> 'SECRET' or $6 \
-                or c.lead_officer_id = $1 \
-                or exists (select 1 from case_members cm2 where cm2.case_id = d.case_id \
-                           and cm2.user_id = $1 and cm2.access = 'EDIT')) \
-         order by a.requested_at desc limit 500",
-    )
+           a.requested_at, a.decided_at {APPROVALS_BASE} \
+         order by a.requested_at desc, a.id asc limit $7 offset $8"
+    ))
     .bind(user.id)
     .bind(status)
     .bind(admin)
     .bind(can_approve)
     .bind(see_all)
-    .bind(state.policy.has_global_secret_clearance(user.role))
+    .bind(secret_cleared)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
     let content = rows
@@ -112,7 +134,7 @@ pub async fn list_approvals(
             row
         })
         .collect();
-    Ok(Json(content))
+    Ok(Json(Page::new(content, page, size, total)))
 }
 
 #[derive(Debug, Deserialize, Validate)]

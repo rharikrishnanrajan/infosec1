@@ -5,7 +5,8 @@ use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
 use crate::service::access::load_document_for_user;
 use crate::state::AppState;
-use crate::web::extract::{ApiJson, ApiPath};
+use crate::web::common::{Page, PageQuery};
+use crate::web::extract::{ApiJson, ApiPath, ApiQuery};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
@@ -160,12 +161,43 @@ pub async fn release_legal_hold(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LegalHoldsQuery {
+    pub page: Option<i64>,
+    pub size: Option<i64>,
+}
+
 pub async fn list_legal_holds(
     State(state): State<AppState>,
     user: AuthUser,
-) -> Result<Json<Vec<LegalHoldDto>>, AppError> {
+    ApiQuery(query): ApiQuery<LegalHoldsQuery>,
+) -> Result<Json<Page<LegalHoldDto>>, AppError> {
     let see_all = state.policy.can_see_all_cases(user.role);
     let secret_cleared = state.policy.has_global_secret_clearance(user.role);
+    let page_q = PageQuery {
+        page: query.page,
+        size: query.size,
+        sort: None,
+    };
+    let (page, size) = page_q.page_and_size()?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*)::bigint from legal_holds lh \
+         join documents d on d.id = lh.document_id \
+         join cases c on c.id = d.case_id \
+         where lh.released_at is null \
+           and ($2 or c.lead_officer_id = $1 \
+                or exists (select 1 from case_members cm where cm.case_id = d.case_id and cm.user_id = $1)) \
+           and (d.classification <> 'SECRET' or $3 \
+                or c.lead_officer_id = $1 \
+                or exists (select 1 from case_members cm2 where cm2.case_id = d.case_id \
+                           and cm2.user_id = $1 and cm2.access = 'EDIT'))",
+    )
+    .bind(user.id)
+    .bind(see_all)
+    .bind(secret_cleared)
+    .fetch_one(&state.pool)
+    .await?;
     let rows = sqlx::query_as::<_, LegalHoldDto>(
         "select lh.id, lh.document_id, d.title as document_title, d.case_id, c.case_number, \
            d.classification, lh.reason, lh.placed_by, u.full_name as placed_by_name, lh.placed_at \
@@ -180,14 +212,16 @@ pub async fn list_legal_holds(
                 or c.lead_officer_id = $1 \
                 or exists (select 1 from case_members cm2 where cm2.case_id = d.case_id \
                            and cm2.user_id = $1 and cm2.access = 'EDIT')) \
-         order by lh.placed_at desc limit 500",
+         order by lh.placed_at desc limit $4 offset $5",
     )
     .bind(user.id)
     .bind(see_all)
     .bind(secret_cleared)
+    .bind(size)
+    .bind(page * size)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(Page::new(rows, page, size, total)))
 }
 
 #[derive(Debug, Serialize, FromRow)]

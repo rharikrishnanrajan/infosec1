@@ -4,9 +4,7 @@ use utoipa::openapi::path::{HttpMethod, Operation, Parameter, ParameterIn, PathI
 use utoipa::openapi::request_body::RequestBody;
 use utoipa::openapi::response::{Response, Responses};
 use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
-use utoipa::openapi::security::{
-    HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme,
-};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{Content, RefOr, Required, Schema};
 use utoipa::{Modify, OpenApi};
 
@@ -92,8 +90,7 @@ const fn content(mut e: Endpoint, content_type: &'static str) -> Endpoint {
     e
 }
 
-const LOGIN_EXAMPLE: &str =
-    r#"{"identifier":"officer@example.com","password":"your-password"}"#;
+const LOGIN_EXAMPLE: &str = r#"{"identifier":"officer@example.com","password":"your-password"}"#;
 const FORGOT_EXAMPLE: &str = r#"{"email":"officer@example.com"}"#;
 const RESET_EXAMPLE: &str =
     r#"{"token":"token-from-email-link","newPassword":"a-long-unique-password"}"#;
@@ -101,11 +98,10 @@ const LEGAL_EXAMPLE: &str = r#"{"termsVersion":"1.0","privacyVersion":"1.0"}"#;
 const PROFILE_EXAMPLE: &str = r#"{"fullName":"Officer Name"}"#;
 const PASSWORD_EXAMPLE: &str =
     r#"{"currentPassword":"current-password","newPassword":"a-long-unique-password"}"#;
-const SIGNING_KEY_EXAMPLE: &str = r#"{"publicKeyPem":"-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"}"#;
-const INVITE_EXAMPLE: &str =
-    r#"{"email":"new.user@example.com","fullName":"New User","role":"INVESTIGATING_OFFICER","departmentId":null,"badgeId":"IO-1024"}"#;
-const UPDATE_USER_EXAMPLE: &str =
-    r#"{"role":"PROSECUTOR","status":"ACTIVE","departmentId":null}"#;
+const SIGNING_KEY_EXAMPLE: &str =
+    r#"{"publicKeyPem":"-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"}"#;
+const INVITE_EXAMPLE: &str = r#"{"email":"new.user@example.com","fullName":"New User","role":"INVESTIGATING_OFFICER","departmentId":null,"badgeId":"IO-1024"}"#;
+const UPDATE_USER_EXAMPLE: &str = r#"{"role":"PROSECUTOR","status":"ACTIVE","departmentId":null}"#;
 const DEPARTMENT_EXAMPLE: &str = r#"{"name":"Cyber Crime Unit"}"#;
 const CREATE_CASE_EXAMPLE: &str = r#"{"caseNumber":"CR-2026-001","title":"Case title","description":"Short description","classification":"CONFIDENTIAL","leadOfficerId":"00000000-0000-0000-0000-000000000000"}"#;
 const UPDATE_CASE_EXAMPLE: &str = r#"{"title":"Updated title","description":"Updated description","classification":"SECRET","status":"IN_COURT","leadOfficerId":"00000000-0000-0000-0000-000000000000"}"#;
@@ -389,12 +385,15 @@ const ENDPOINTS: &[Endpoint] = &[
         ),
         UPDATE_DOCUMENT_EXAMPLE,
     ),
-    ep(
-        HttpMethod::Get,
-        "/api/documents/{id}/versions",
-        "Documents",
-        "List document versions",
-        "listDocumentVersions",
+    query(
+        ep(
+            HttpMethod::Get,
+            "/api/documents/{id}/versions",
+            "Documents",
+            "List document versions",
+            "listDocumentVersions",
+        ),
+        &["page", "size"],
     ),
     content(
         ep(
@@ -430,12 +429,15 @@ const ENDPOINTS: &[Endpoint] = &[
         "Timeline built from the audit log for a document",
         "getChainOfCustody",
     ),
-    ep(
-        HttpMethod::Get,
-        "/api/documents/{id}/comments",
-        "Documents",
-        "List document comments",
-        "listDocumentComments",
+    query(
+        ep(
+            HttpMethod::Get,
+            "/api/documents/{id}/comments",
+            "Documents",
+            "List document comments",
+            "listDocumentComments",
+        ),
+        &["page", "size"],
     ),
     created(json(
         ep(
@@ -468,12 +470,15 @@ const ENDPOINTS: &[Endpoint] = &[
         ),
         SHARE_EXAMPLE,
     )),
-    ep(
-        HttpMethod::Get,
-        "/api/documents/{id}/shares",
-        "Shares",
-        "List active shares for a document",
-        "listShares",
+    query(
+        ep(
+            HttpMethod::Get,
+            "/api/documents/{id}/shares",
+            "Shares",
+            "List active shares for a document",
+            "listShares",
+        ),
+        &["page", "size"],
     ),
     no_content(ep(
         HttpMethod::Delete,
@@ -482,12 +487,15 @@ const ENDPOINTS: &[Endpoint] = &[
         "Revoke a document share",
         "revokeShare",
     )),
-    ep(
-        HttpMethod::Get,
-        "/api/shares/with-me",
-        "Shares",
-        "List documents shared with the caller",
-        "sharesWithMe",
+    query(
+        ep(
+            HttpMethod::Get,
+            "/api/shares/with-me",
+            "Shares",
+            "List documents shared with the caller",
+            "sharesWithMe",
+        ),
+        &["page", "size"],
     ),
     // Approvals
     created(json(
@@ -508,7 +516,7 @@ const ENDPOINTS: &[Endpoint] = &[
             "List approvals visible to the caller",
             "listApprovals",
         ),
-        &["status"],
+        &["status", "page", "size"],
     ),
     json(
         ep(
@@ -548,12 +556,15 @@ const ENDPOINTS: &[Endpoint] = &[
         "Release a document's active legal hold",
         "releaseLegalHold",
     )),
-    ep(
-        HttpMethod::Get,
-        "/api/legal-holds",
-        "Governance",
-        "List active legal holds",
-        "listLegalHolds",
+    query(
+        ep(
+            HttpMethod::Get,
+            "/api/legal-holds",
+            "Governance",
+            "List active legal holds",
+            "listLegalHolds",
+        ),
+        &["page", "size"],
     ),
     ep(
         HttpMethod::Get,
@@ -611,14 +622,7 @@ const ENDPOINTS: &[Endpoint] = &[
             "listAudit",
         ),
         &[
-            "userId",
-            "action",
-            "caseId",
-            "from",
-            "to",
-            "page",
-            "size",
-            "sort",
+            "userId", "action", "caseId", "from", "to", "page", "size", "sort",
         ],
     ),
     ep(
@@ -650,7 +654,7 @@ const ENDPOINTS: &[Endpoint] = &[
             "List the caller's notifications",
             "listNotifications",
         ),
-        &["unread"],
+        &["unread", "page", "size"],
     ),
     no_content(ep(
         HttpMethod::Post,
@@ -839,10 +843,9 @@ fn build_operation(e: &Endpoint) -> Operation {
         );
     }
     if !e.public {
-        responses.responses.insert(
-            "401".to_string(),
-            error_response("Authentication required"),
-        );
+        responses
+            .responses
+            .insert("401".to_string(), error_response("Authentication required"));
         responses.responses.insert(
             "403".to_string(),
             error_response("Forbidden or legal acceptance required"),
@@ -950,7 +953,11 @@ mod tests {
                 let id = op.operation_id.clone().unwrap_or_default();
                 assert!(!id.is_empty(), "{path} has an operation without id");
                 assert!(ids.insert(id.clone()), "duplicate operation id {id}");
-                if path.starts_with("/api/") && !path.starts_with("/api/auth/") && path != "/api/legal/status" && path != "/api/legal/accept" {
+                if path.starts_with("/api/")
+                    && !path.starts_with("/api/auth/")
+                    && path != "/api/legal/status"
+                    && path != "/api/legal/accept"
+                {
                     assert!(
                         op.security.is_some(),
                         "{path} operation should require bearer auth"
@@ -958,6 +965,10 @@ mod tests {
                 }
             }
         }
-        assert!(doc.components.unwrap().security_schemes.contains_key("bearerAuth"));
+        assert!(doc
+            .components
+            .unwrap()
+            .security_schemes
+            .contains_key("bearerAuth"));
     }
 }
