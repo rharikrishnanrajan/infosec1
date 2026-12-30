@@ -18,3 +18,8 @@
 - Created `.env.example` with empty values and one comment per variable.
 - Moved existing prototype `backend/` and `frontend/` to `_prototype_backup/backend` and `_prototype_backup/frontend` (not deleted).
 - Not started: Phase 1 (waiting for approval of documents, confirmation that `sql/infosec_supabase.sql` ran, and confirmation that `.env` is filled).
+
+### Design system update
+- Read updated [docs/DESIGN.md](file:///d:/infosec/docs/DESIGN.md) ("Case File" design system: light-only `#F6F4EF` paper / `#16202A` ink / `#0B5D57` accent, Source Serif 4 / IBM Plex Sans / IBM Plex Mono, top bar + `More` menu on desktop, bottom tabs + `More` sheet on mobile, no sidebar, no login hero).
+- Noted that `docs/DESIGN.md` overrides all earlier visual instructions in `prompts/` (including dark purple/cyan styling, sidebar, login hero, and email colors) for all upcoming phases (Phase 2 frontend and Phase 3 email templates).
+- Verified `backend/`, `frontend/`, and `deploy/` have not been created yet (only `_prototype_backup/` exists), so there is no built application code to restyle yet.
