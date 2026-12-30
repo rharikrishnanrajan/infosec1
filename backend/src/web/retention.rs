@@ -1,5 +1,5 @@
 use crate::audit::NewAudit;
-use crate::domain::{ClassificationLevel, DocumentType, LegalHold, RetentionPolicy, UserRole};
+use crate::domain::{ClassificationLevel, DocumentType, LegalHold, RetentionPolicy};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -165,7 +165,7 @@ pub async fn list_legal_holds(
     user: AuthUser,
 ) -> Result<Json<Vec<LegalHoldDto>>, AppError> {
     let see_all = state.policy.can_see_all_cases(user.role);
-    let secret_cleared = matches!(user.role, UserRole::Admin | UserRole::Auditor);
+    let secret_cleared = state.policy.has_global_secret_clearance(user.role);
     let rows = sqlx::query_as::<_, LegalHoldDto>(
         "select lh.id, lh.document_id, d.title as document_title, d.case_id, c.case_number, \
            d.classification, lh.reason, lh.placed_by, u.full_name as placed_by_name, lh.placed_at \

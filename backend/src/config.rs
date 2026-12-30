@@ -52,13 +52,6 @@ pub enum ConfigError {
     Invalid(String, String),
 }
 
-fn var(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
 fn decode_b64(value: &str) -> Result<Vec<u8>, String> {
     STANDARD
         .decode(value)
@@ -66,8 +59,11 @@ fn decode_b64(value: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "not valid base64".to_string())
 }
 
-fn parse_u16_opt(name: &str) -> Result<Option<u16>, ConfigError> {
-    match var(name) {
+fn parse_u16_opt<F>(get: &F, name: &str) -> Result<Option<u16>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match get(name) {
         Some(v) => v
             .parse::<u16>()
             .map(Some)
@@ -76,8 +72,17 @@ fn parse_u16_opt(name: &str) -> Result<Option<u16>, ConfigError> {
     }
 }
 
-fn parse_i64_or(name: &str, default: i64, min: i64, max: i64) -> Result<i64, ConfigError> {
-    match var(name) {
+fn parse_i64_or<F>(
+    get: &F,
+    name: &str,
+    default: i64,
+    min: i64,
+    max: i64,
+) -> Result<i64, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match get(name) {
         Some(v) => {
             let parsed = v.parse::<i64>().map_err(|_| {
                 ConfigError::Invalid(name.to_string(), "not a valid number".to_string())
@@ -106,13 +111,28 @@ impl Config {
         } else if parent_env.is_file() {
             let _ = dotenvy::from_path(parent_env);
         }
-        Config::from_lookup(&|name| std::env::var(name).ok())
+        let lookup = |name: &str| std::env::var(name).ok();
+        let names = std::env::vars().map(|(k, _)| k);
+        Config::from_lookup_with_names(&lookup, names)
     }
 
-    /// Reads all variables through the supplied lookup. Useful for tests.
+    /// Reads all variables through the supplied lookup. Useful for tests. Only the active
+    /// encryption key is discovered; use `from_lookup_with_names` when additional
+    /// `FILE_ENCRYPTION_KEY_<ID>` names must be included.
     pub fn from_lookup<F>(lookup: &F) -> Result<Config, ConfigError>
     where
         F: Fn(&str) -> Option<String>,
+    {
+        Config::from_lookup_with_names(lookup, std::iter::empty::<String>())
+    }
+
+    /// Reads all variables through the supplied lookup plus a list of variable names to
+    /// probe for additional `FILE_ENCRYPTION_KEY_<ID>` entries.
+    pub fn from_lookup_with_names<F, I, S>(lookup: &F, names: I) -> Result<Config, ConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
     {
         let get = |name: &str| {
             lookup(name)
@@ -165,22 +185,16 @@ impl Config {
 
         let active_key_id = active_key_id_raw.to_ascii_lowercase();
         let mut encryption_keys: HashMap<String, [u8; 32]> = HashMap::new();
-        // Collect FILE_ENCRYPTION_KEY_<ID> values through the environment. For the
-        // lookup-based constructor we also probe the active key name explicitly.
+        // Collect FILE_ENCRYPTION_KEY_<ID> values through the supplied lookup/name list.
         let mut key_names: Vec<String> = Vec::new();
-        if let Ok(active_upper) = std::env::var("FILE_ENCRYPTION_ACTIVE_KEY_ID") {
-            key_names.push(format!(
-                "FILE_ENCRYPTION_KEY_{}",
-                active_upper.trim().to_ascii_uppercase()
-            ));
-        }
         key_names.push(format!(
             "FILE_ENCRYPTION_KEY_{}",
             active_key_id_raw.to_ascii_uppercase()
         ));
-        for (k, _) in std::env::vars() {
-            if k.starts_with("FILE_ENCRYPTION_KEY_") && !key_names.contains(&k) {
-                key_names.push(k);
+        for name in names {
+            let k = name.as_ref();
+            if k.starts_with("FILE_ENCRYPTION_KEY_") && !key_names.iter().any(|n| n == k) {
+                key_names.push(k.to_string());
             }
         }
         key_names.sort();
@@ -210,7 +224,7 @@ impl Config {
         }
 
         let smtp_host = get("SMTP_HOST");
-        let smtp_port = parse_u16_opt("SMTP_PORT")?;
+        let smtp_port = parse_u16_opt(&get, "SMTP_PORT")?;
         let smtp_username = get("SMTP_USERNAME");
         let smtp_password = get("SMTP_PASSWORD");
         let mail_from = get("MAIL_FROM");
@@ -302,10 +316,15 @@ impl Config {
             None => !is_prod,
         };
 
-        let reset_token_minutes = parse_i64_or("APP_RESET_TOKEN_MINUTES", 30, 1, 1440)?;
-        let invite_token_hours = parse_i64_or("APP_INVITE_TOKEN_HOURS", 72, 1, 720)?;
-        let access_token_minutes =
-            parse_i64_or("APP_ACCESS_TOKEN_MINUTES", DEFAULT_TOKEN_MINUTES, 5, 1440)?;
+        let reset_token_minutes = parse_i64_or(&get, "APP_RESET_TOKEN_MINUTES", 30, 1, 1440)?;
+        let invite_token_hours = parse_i64_or(&get, "APP_INVITE_TOKEN_HOURS", 72, 1, 720)?;
+        let access_token_minutes = parse_i64_or(
+            &get,
+            "APP_ACCESS_TOKEN_MINUTES",
+            DEFAULT_TOKEN_MINUTES,
+            5,
+            1440,
+        )?;
 
         let admin_email = get("ADMIN_EMAIL");
         let admin_password = get("ADMIN_PASSWORD");
@@ -417,6 +436,43 @@ mod tests {
             Config::from_lookup(&|k| vars.get(k).cloned()),
             Err(ConfigError::Invalid(name, _)) if name == "APP_MAIL_MODE"
         ));
+    }
+
+    #[test]
+    fn numeric_options_come_from_the_supplied_lookup() {
+        let mut vars = base_vars();
+        vars.insert("APP_RESET_TOKEN_MINUTES".into(), "not-a-number".into());
+        assert!(matches!(
+            Config::from_lookup(&|k| vars.get(k).cloned()),
+            Err(ConfigError::Invalid(name, _)) if name == "APP_RESET_TOKEN_MINUTES"
+        ));
+
+        let mut vars = base_vars();
+        vars.insert("SMTP_PORT".into(), "70000".into());
+        assert!(matches!(
+            Config::from_lookup(&|k| vars.get(k).cloned()),
+            Err(ConfigError::Invalid(name, _)) if name == "SMTP_PORT"
+        ));
+
+        let mut vars = base_vars();
+        vars.insert("APP_RESET_TOKEN_MINUTES".into(), "45".into());
+        vars.insert("APP_ACCESS_TOKEN_MINUTES".into(), "15".into());
+        let cfg = Config::from_lookup(&|k| vars.get(k).cloned()).expect("valid config");
+        assert_eq!(cfg.reset_token_minutes, 45);
+        assert_eq!(cfg.access_token_minutes, 15);
+    }
+
+    #[test]
+    fn extra_encryption_keys_are_discovered_from_provided_names() {
+        let mut vars = base_vars();
+        vars.insert("FILE_ENCRYPTION_KEY_K2".into(), b64(&[2u8; 32]));
+        vars.insert("FILE_ENCRYPTION_ACTIVE_KEY_ID".into(), "k2".into());
+        let names = ["FILE_ENCRYPTION_KEY_K1", "FILE_ENCRYPTION_KEY_K2"];
+        let cfg =
+            Config::from_lookup_with_names(&|k| vars.get(k).cloned(), names).expect("valid config");
+        assert_eq!(cfg.active_key_id, "k2");
+        assert_eq!(cfg.key("k1"), Some(&[1u8; 32]));
+        assert_eq!(cfg.key("k2"), Some(&[2u8; 32]));
     }
 
     #[test]

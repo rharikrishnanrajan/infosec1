@@ -143,7 +143,7 @@ pub async fn require_auth_legal_admin(
 ) -> Result<Response, AppError> {
     let token = request_token(&req)?;
     let user = authenticate_token(&state, &token).await?;
-    if user.role != UserRole::Admin {
+    if !state.policy.can_manage_users(user.role) {
         return Err(AppError::forbidden("Administrator access required"));
     }
     let accepted = state

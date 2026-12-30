@@ -9,9 +9,9 @@ use crate::service::access::{
     load_document_for_user, resolve_document_context, CaseAccessInfo, DocumentContext,
 };
 use crate::service::document_service::{
-    encrypt_spool, fetch_encrypted_temp, insert_new_document, insert_new_version,
-    spool_multipart_field, storage_path, validate_spool, verify_encrypted_file, NewDocumentInput,
-    NewVersionInput, RawSpool,
+    encrypt_spool, extract_text_from_encrypted_version, fetch_encrypted_temp, insert_new_document,
+    insert_new_version, spool_multipart_field, storage_path, validate_spool, verify_encrypted_file,
+    NewDocumentInput, NewVersionInput, RawSpool,
 };
 use crate::state::AppState;
 use crate::web::extract::{ApiJson, ApiPath};
@@ -656,6 +656,19 @@ pub async fn update_document(
     };
     let new_doc_type = req.doc_type.unwrap_or(ctx.doc.doc_type);
     let new_classification = req.classification.unwrap_or(ctx.doc.classification);
+    if new_classification != ctx.doc.classification
+        && !state.policy.can_read_classification(
+            user.role,
+            ctx.case_info.effective,
+            new_classification,
+            ctx.case_info.is_lead,
+            ctx.share_access.is_some(),
+        )
+    {
+        return Err(AppError::forbidden(
+            "You do not have permission to set this classification",
+        ));
+    }
     let new_tags = match req.tags {
         Some(tags) => {
             if tags.len() > 30 {
@@ -681,15 +694,35 @@ pub async fn update_document(
         }
         None => ctx.doc.tags.clone(),
     };
+    let new_extracted_text = if new_classification == ClassificationLevel::Secret {
+        None
+    } else if ctx.doc.classification == ClassificationLevel::Secret {
+        match ctx.doc.current_version_id {
+            Some(version_id) => match repository::find_version(&state.pool, version_id).await? {
+                Some(version) => {
+                    extract_text_from_encrypted_version(
+                        &state,
+                        &version.storage_path,
+                        &version.mime_type,
+                    )
+                    .await?
+                }
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        ctx.doc.extracted_text.clone()
+    };
     sqlx::query(
         "update documents set title = $1, doc_type = $2, classification = $3, tags = $4, \
-           extracted_text = case when $3 = 'SECRET' then null else extracted_text end \
-         where id = $5",
+           extracted_text = $5 where id = $6",
     )
     .bind(&new_title)
     .bind(new_doc_type)
     .bind(new_classification)
     .bind(&new_tags)
+    .bind(&new_extracted_text)
     .bind(document_id)
     .execute(&state.pool)
     .await?;

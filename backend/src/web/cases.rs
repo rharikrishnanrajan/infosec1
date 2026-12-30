@@ -82,12 +82,17 @@ async fn load_case_dto(
     let row = sqlx::query_as::<_, CaseJoinRow>(
         "select c.*, u.full_name as lead_officer_name, \
            (select count(*) from case_members cm where cm.case_id = c.id)::bigint as member_count, \
-           (select count(*) from documents d where d.case_id = c.id)::bigint as document_count, \
+           (select count(*) from documents d where d.case_id = c.id \
+              and (d.classification <> 'SECRET' or $3 \
+                   or c.lead_officer_id = $2 \
+                   or exists (select 1 from case_members cm3 where cm3.case_id = c.id \
+                              and cm3.user_id = $2 and cm3.access = 'EDIT')))::bigint as document_count, \
            (select cm2.access from case_members cm2 where cm2.case_id = c.id and cm2.user_id = $2) as membership_access \
          from cases c join users u on u.id = c.lead_officer_id where c.id = $1",
     )
     .bind(case_id)
     .bind(user.id)
+    .bind(state.policy.has_global_secret_clearance(user.role))
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::not_found("Case not found"))?;
@@ -142,7 +147,11 @@ pub async fn list_cases(
     let sql = format!(
         "select c.*, u.full_name as lead_officer_name, \
            (select count(*) from case_members cm where cm.case_id = c.id)::bigint as member_count, \
-           (select count(*) from documents d where d.case_id = c.id)::bigint as document_count, \
+           (select count(*) from documents d where d.case_id = c.id \
+              and (d.classification <> 'SECRET' or $3 \
+                   or c.lead_officer_id = $4 \
+                   or exists (select 1 from case_members cm3 where cm3.case_id = c.id \
+                              and cm3.user_id = $4 and cm3.access = 'EDIT')))::bigint as document_count, \
            (select cm2.access from case_members cm2 where cm2.case_id = c.id and cm2.user_id = $4) as membership_access \
          from cases c join users u on u.id = c.lead_officer_id {filter} \
          order by {order} limit $5 offset $6"
@@ -313,7 +322,12 @@ pub async fn update_case(
     ApiJson(req): ApiJson<UpdateCaseRequest>,
 ) -> Result<Json<CaseDto>, AppError> {
     let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
-    if !info.can_edit() {
+    if !state.policy.can_edit_case(
+        user.role,
+        user.id,
+        info.case.lead_officer_id,
+        info.membership,
+    ) {
         return Err(AppError::forbidden(
             "You do not have permission to edit this case",
         ));
@@ -368,6 +382,7 @@ pub async fn update_case(
     } else {
         None
     };
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "update cases set title = $1, description = $2, classification = $3, status = $4, \
            lead_officer_id = $5, closed_at = $6 where id = $7",
@@ -379,7 +394,7 @@ pub async fn update_case(
     .bind(new_lead)
     .bind(closed_at)
     .bind(case_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
     if new_lead != info.case.lead_officer_id {
         sqlx::query(
@@ -389,9 +404,10 @@ pub async fn update_case(
         .bind(case_id)
         .bind(new_lead)
         .bind(user.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
     state
         .audit
         .log(

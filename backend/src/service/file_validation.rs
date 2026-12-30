@@ -50,6 +50,20 @@ impl FileKind {
     pub fn indexed(self) -> bool {
         matches!(self, FileKind::Pdf | FileKind::Docx | FileKind::Txt)
     }
+
+    pub fn from_mime(mime: &str) -> Option<Self> {
+        match mime {
+            "application/pdf" => Some(FileKind::Pdf),
+            "image/jpeg" => Some(FileKind::Jpeg),
+            "image/png" => Some(FileKind::Png),
+            "text/plain" => Some(FileKind::Txt),
+            "application/msword" => Some(FileKind::Doc),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
+                Some(FileKind::Docx)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Sanitizes the client-supplied file name for display/storage in the database only.

@@ -1,5 +1,5 @@
 use crate::audit::NewAudit;
-use crate::domain::{AccessLevel, ClassificationLevel, DocumentType, UserRole, UserStatus};
+use crate::domain::{AccessLevel, ClassificationLevel, DocumentType, UserStatus};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -267,8 +267,7 @@ pub async fn shares_with_me(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Vec<WithMeDto>>, AppError> {
-    let admin_auditor = state.policy.can_see_all_cases(user.role)
-        && matches!(user.role, UserRole::Admin | UserRole::Auditor);
+    let admin_auditor = state.policy.has_global_secret_clearance(user.role);
     let rows = sqlx::query_as::<_, WithMeDto>(
         "select s.id as share_id, d.id as document_id, d.title, c.id as case_id, \
            c.case_number, d.doc_type, d.classification, s.access, s.shared_by, \

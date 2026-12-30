@@ -1,4 +1,3 @@
-use crate::domain::UserRole;
 use crate::error::AppError;
 use crate::security::auth::AuthUser;
 use crate::state::AppState;
@@ -53,8 +52,8 @@ pub async fn dashboard(
     user: AuthUser,
 ) -> Result<Json<DashboardResponse>, AppError> {
     let see_all = state.policy.can_see_all_cases(user.role);
-    let secret_cleared = matches!(user.role, UserRole::Admin | UserRole::Auditor);
-    let admin = user.role == UserRole::Admin;
+    let secret_cleared = state.policy.has_global_secret_clearance(user.role);
+    let admin = state.policy.can_manage_all_approvals(user.role);
     let can_approve = state.policy.can_approve(user.role);
 
     let active_cases: i64 = sqlx::query_scalar(

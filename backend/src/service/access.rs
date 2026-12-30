@@ -1,5 +1,5 @@
 use crate::audit::NewAudit;
-use crate::domain::{AccessLevel, CaseRow, DocumentRow, DocumentShare, UserRole};
+use crate::domain::{AccessLevel, CaseRow, DocumentRow, DocumentShare};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -14,20 +14,6 @@ pub struct CaseAccessInfo {
     pub membership: Option<AccessLevel>,
     pub effective: Option<AccessLevel>,
     pub is_lead: bool,
-}
-
-impl CaseAccessInfo {
-    pub fn is_auditor(&self, role: UserRole) -> bool {
-        role == UserRole::Auditor
-    }
-
-    pub fn can_edit(&self) -> bool {
-        matches!(self.effective, Some(level) if level.at_least(AccessLevel::Edit))
-    }
-
-    pub fn can_upload(&self) -> bool {
-        matches!(self.effective, Some(level) if level.at_least(AccessLevel::Upload))
-    }
 }
 
 pub async fn resolve_case_access(

@@ -167,9 +167,10 @@ Prometheus counters/histograms are exposed as `infosec_http_requests_total` and
   so no two uploads can target the same `v{n}.ive` path.
 - **Search text:** extracted at upload time from PDF, DOCX and TXT for `documents.extracted_text`
   (used by the generated `search_vector`). **SECRET documents are never indexed by content** —
-  only title and tags are searchable. Legacy `.doc` is not content-indexed. If a document is
-  later downgraded from SECRET to a lower classification, its old content stays unindexed until
-  a new version is uploaded (a new version replaces `extracted_text`).
+  only title and tags are searchable. Legacy `.doc` is not content-indexed. When a document is
+  downgraded from SECRET to a lower classification, the current version is decrypted and its
+  text is re-extracted so it becomes searchable; raising a document to SECRET clears its
+  extracted text.
 - **Downloads** stream the original plaintext after verifying every chunk authentication tag;
   `Content-Type` comes from the stored `mime_type`, `Content-Disposition: attachment` includes
   the stored file name, and `Cache-Control: no-store` / `X-Content-Type-Options: nosniff` are
@@ -181,9 +182,10 @@ Prometheus counters/histograms are exposed as `infosec_http_requests_total` and
   returning `{valid, encryptionValid, expectedSha256, actualSha256, checkedAt}` and writing
   `INTEGRITY_VERIFIED`.
 - **Access control:** all role, case-membership, classification, share and approval rules live
-  in `src/security/access_policy.rs` (with unit tests). AUDITOR is read-only everywhere; ADMIN
-  can edit all cases; SECRET requires lead officer, ADMIN, AUDITOR or EDIT membership (a share
-  alone is not enough). Case opens without access return `403` + `ACCESS_DENIED` audit; unknown
+  in `src/security/access_policy.rs` (with unit tests) and are used by every handler and query
+  filter. AUDITOR is read-only everywhere; ADMIN can edit all cases; SECRET requires lead
+  officer, ADMIN, AUDITOR or EDIT membership (a share alone is not enough). Case responses
+  (`documentCount`) omit SECRET documents the caller is not cleared to see. Case opens without access return `403` + `ACCESS_DENIED` audit; unknown
   documents return `404`, while classification/access denial on an accessible case returns
   `403` + audit. Role and account status are reloaded from the database on every request; the
   JWT only carries the user id/role/iat/exp.

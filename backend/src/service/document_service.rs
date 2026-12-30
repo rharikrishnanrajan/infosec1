@@ -250,6 +250,44 @@ pub async fn insert_new_version(
     Ok(())
 }
 
+/// Decrypts a stored version to a temporary plaintext file and extracts searchable text.
+/// Used when a document is downgraded from SECRET so content indexing is restored.
+pub async fn extract_text_from_encrypted_version(
+    state: &AppState,
+    storage_path: &str,
+    mime_type: &str,
+) -> Result<Option<String>, AppError> {
+    let Some(kind) = FileKind::from_mime(mime_type) else {
+        return Ok(None);
+    };
+    if !kind.indexed() {
+        return Ok(None);
+    }
+    let encrypted = fetch_encrypted_temp(state, storage_path).await?;
+    let encrypted_path = encrypted.path().to_path_buf();
+    let keys = state.keys.clone();
+    let storage_path = storage_path.to_string();
+    tokio::task::spawn_blocking(move || -> Result<Option<String>, AppError> {
+        let file = File::open(&encrypted_path)?;
+        let mut reader = crypto::decrypt_reader(file, &storage_path, &*keys).map_err(|err| {
+            tracing::error!(error = %err, "failed to decrypt version for text extraction");
+            AppError::Internal
+        })?;
+        let mut plaintext = temp_file("infosec-extract-")?;
+        {
+            let out = plaintext.as_file_mut();
+            std::io::copy(&mut reader, out)?;
+            out.flush()?;
+        }
+        Ok(extract_text(plaintext.path(), kind, true))
+    })
+    .await
+    .map_err(|err| {
+        tracing::error!(error = %err, "text extraction task failed");
+        AppError::Internal
+    })?
+}
+
 pub async fn fetch_encrypted_temp(
     state: &AppState,
     storage_path: &str,

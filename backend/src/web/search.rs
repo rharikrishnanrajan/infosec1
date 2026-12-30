@@ -62,10 +62,7 @@ pub async fn search_documents(
     }
     let (from, to) = parse_date_range(query.from.as_deref(), query.to.as_deref())?;
     let see_all = state.policy.can_see_all_cases(user.role);
-    let secret_cleared = matches!(
-        user.role,
-        crate::domain::UserRole::Admin | crate::domain::UserRole::Auditor
-    );
+    let secret_cleared = state.policy.has_global_secret_clearance(user.role);
     let case_id = query.case_id;
     let doc_type = query.doc_type;
     let classification = query.classification;

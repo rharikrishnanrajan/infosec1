@@ -295,8 +295,14 @@ pub async fn normalize_error_response(
                     let output = match serde_json::from_slice::<serde_json::Value>(&bytes) {
                         Ok(mut value) => {
                             if let Some(obj) = value.as_object_mut() {
-                                obj.entry("path")
-                                    .or_insert_with(|| serde_json::Value::String(path));
+                                let needs_path = match obj.get("path") {
+                                    Some(serde_json::Value::String(s)) => s.is_empty(),
+                                    None => true,
+                                    _ => false,
+                                };
+                                if needs_path {
+                                    obj.insert("path".to_string(), serde_json::Value::String(path));
+                                }
                             }
                             serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
                         }

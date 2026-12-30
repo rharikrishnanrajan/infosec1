@@ -1,5 +1,5 @@
 use crate::audit::NewAudit;
-use crate::domain::{Approval, ApprovalStatus, UserRole, UserStatus};
+use crate::domain::{Approval, ApprovalStatus, UserStatus};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -45,13 +45,10 @@ fn compute_can_decide(
     status: ApprovalStatus,
     reviewer_id: Option<Uuid>,
 ) -> bool {
-    if status != ApprovalStatus::Pending || !state.policy.can_approve(user.role) {
-        return false;
-    }
-    match reviewer_id {
-        Some(rid) => rid == user.id || user.role == UserRole::Admin,
-        None => true,
-    }
+    status == ApprovalStatus::Pending
+        && state
+            .policy
+            .can_decide_approval(user.role, user.id, reviewer_id)
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,7 +69,7 @@ pub async fn list_approvals(
             "status must be PENDING, APPROVED or REJECTED",
         ));
     }
-    let admin = user.role == UserRole::Admin;
+    let admin = state.policy.can_manage_all_approvals(user.role);
     let can_approve = state.policy.can_approve(user.role);
     let see_all = state.policy.can_see_all_cases(user.role);
     let rows = sqlx::query_as::<_, ApprovalDto>(
@@ -105,7 +102,7 @@ pub async fn list_approvals(
     .bind(admin)
     .bind(can_approve)
     .bind(see_all)
-    .bind(matches!(user.role, UserRole::Admin | UserRole::Auditor))
+    .bind(state.policy.has_global_secret_clearance(user.role))
     .fetch_all(&state.pool)
     .await?;
     let content = rows
@@ -307,12 +304,13 @@ async fn decide(
             "Only a prosecutor, court clerk or administrator can decide approvals",
         ));
     }
-    if let Some(rid) = approval.reviewer_id {
-        if rid != user.id && user.role != UserRole::Admin {
-            return Err(AppError::forbidden(
-                "This approval was assigned to a different reviewer",
-            ));
-        }
+    if !state
+        .policy
+        .can_decide_approval(user.role, user.id, approval.reviewer_id)
+    {
+        return Err(AppError::forbidden(
+            "This approval was assigned to a different reviewer",
+        ));
     }
     if approval.status != ApprovalStatus::Pending {
         return Err(AppError::conflict_code(

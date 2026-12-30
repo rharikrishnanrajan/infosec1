@@ -18,8 +18,8 @@ use serde_json::json;
 use uuid::Uuid;
 use validator::Validate;
 
-fn require_admin(user: &AuthUser) -> Result<(), AppError> {
-    if user.role != UserRole::Admin {
+fn require_admin(state: &AppState, user: &AuthUser) -> Result<(), AppError> {
+    if !state.policy.can_manage_users(user.role) {
         return Err(AppError::forbidden("Administrator access required"));
     }
     Ok(())
@@ -52,7 +52,7 @@ pub async fn list_users(
     user: AuthUser,
     ApiQuery(query): ApiQuery<UserListQuery>,
 ) -> Result<Json<Page<UserDto>>, AppError> {
-    require_admin(&user)?;
+    require_admin(&state, &user)?;
     let page_query = PageQuery {
         page: query.page,
         size: query.size,
@@ -124,7 +124,7 @@ pub async fn invite_user(
     ClientIp(ip): ClientIp,
     ApiJson(req): ApiJson<InviteUserRequest>,
 ) -> Result<(StatusCode, Json<UserDto>), AppError> {
-    require_admin(&user)?;
+    require_admin(&state, &user)?;
     req.validate()?;
     let email = req.email.trim().to_string();
     if !is_valid_email(&email) {
@@ -257,7 +257,7 @@ pub async fn update_user(
     ApiPath(target_id): ApiPath<Uuid>,
     ApiJson(req): ApiJson<UpdateUserRequest>,
 ) -> Result<Json<UserDto>, AppError> {
-    require_admin(&user)?;
+    require_admin(&state, &user)?;
     let target = repository::find_user_by_id(&state.pool, target_id)
         .await?
         .ok_or_else(|| AppError::not_found("User not found"))?;
@@ -414,7 +414,7 @@ pub async fn create_department(
     ClientIp(ip): ClientIp,
     ApiJson(req): ApiJson<DepartmentRequest>,
 ) -> Result<(StatusCode, Json<DepartmentDto>), AppError> {
-    require_admin(&user)?;
+    require_admin(&state, &user)?;
     req.validate()?;
     let name = req.name.trim();
     if name.is_empty() || name.chars().any(|c| c.is_control()) {

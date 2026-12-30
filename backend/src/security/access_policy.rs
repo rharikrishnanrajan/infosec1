@@ -130,6 +130,12 @@ impl AccessPolicy {
         self.can_manage_members(role, case_access)
     }
 
+    /// Roles that are cleared for SECRET documents in every case they can access.
+    /// Used by list/report queries that filter SECRET rows at the SQL level.
+    pub fn has_global_secret_clearance(self, role: UserRole) -> bool {
+        matches!(role, UserRole::Admin | UserRole::Auditor)
+    }
+
     /// Whether the caller holds effective clearance for a document with the given
     /// classification, based on case access and/or an active share.
     pub fn can_read_classification(
@@ -146,7 +152,7 @@ impl AccessPolicy {
         if classification != ClassificationLevel::Secret {
             return true;
         }
-        if matches!(role, UserRole::Admin | UserRole::Auditor) {
+        if self.has_global_secret_clearance(role) {
             return true;
         }
         if is_lead_officer {
@@ -223,6 +229,29 @@ impl AccessPolicy {
         )
     }
 
+    /// ADMIN can see and decide every approval, even one assigned to another reviewer.
+    pub fn can_manage_all_approvals(self, role: UserRole) -> bool {
+        role == UserRole::Admin
+    }
+
+    /// Whether the caller may decide this pending approval. If a reviewer was assigned,
+    /// only that reviewer or an ADMIN may decide it; unassigned approvals may be decided
+    /// by any role allowed by `can_approve`.
+    pub fn can_decide_approval(
+        self,
+        role: UserRole,
+        user_id: Uuid,
+        reviewer_id: Option<Uuid>,
+    ) -> bool {
+        if !self.can_approve(role) {
+            return false;
+        }
+        match reviewer_id {
+            Some(rid) => rid == user_id || self.can_manage_all_approvals(role),
+            None => true,
+        }
+    }
+
     /// Active share access at the given time. Revoked or expired shares grant nothing.
     pub fn active_share_access(
         self,
@@ -244,12 +273,6 @@ impl AccessPolicy {
         } else {
             None
         }
-    }
-
-    /// Whether a user may list notifications, dashboards, etc. (just authenticated, active).
-    pub fn is_active(self, role: UserRole) -> bool {
-        let _ = role;
-        true
     }
 }
 
@@ -502,6 +525,32 @@ mod tests {
             Some(AccessLevel::Edit),
             Some(AccessLevel::Comment)
         ));
+    }
+
+    #[test]
+    fn global_secret_clearance_and_approval_decision() {
+        let p = AccessPolicy::new();
+        for role in ROLES {
+            assert_eq!(
+                p.has_global_secret_clearance(role),
+                matches!(role, UserRole::Admin | UserRole::Auditor),
+                "{role:?}"
+            );
+            assert_eq!(
+                p.can_manage_all_approvals(role),
+                role == UserRole::Admin,
+                "{role:?}"
+            );
+        }
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        // Reviewer assignment: only the assigned reviewer or an admin may decide.
+        assert!(p.can_decide_approval(UserRole::Prosecutor, user, Some(user)));
+        assert!(!p.can_decide_approval(UserRole::Prosecutor, user, Some(other)));
+        assert!(p.can_decide_approval(UserRole::Admin, user, Some(other)));
+        assert!(p.can_decide_approval(UserRole::CourtClerk, user, None));
+        assert!(!p.can_decide_approval(UserRole::InvestigatingOfficer, user, None));
+        assert!(!p.can_decide_approval(UserRole::Auditor, user, Some(user)));
     }
 
     #[test]
