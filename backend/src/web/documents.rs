@@ -1,7 +1,7 @@
 use crate::audit::NewAudit;
-use crate::config::MAX_UPLOAD_BYTES;
 use crate::crypto;
 use crate::domain::{ClassificationLevel, DocumentType, DocumentVersion};
+use RawSpool;
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -14,7 +14,7 @@ use crate::service::document_service::{
     storage_path, validate_spool, verify_encrypted_file, NewDocumentInput, NewVersionInput,
 };
 use crate::state::AppState;
-use crate::web::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::web::extract::{ApiJson, ApiPath};
 use axum::body::Body;
 use axum::extract::multipart::{Multipart, MultipartRejection};
 use axum::extract::State;
@@ -22,7 +22,6 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::FromRow;
@@ -311,7 +310,7 @@ pub async fn upload_document(
         }
     })?;
     let mut metadata: Option<UploadMetadata> = None;
-    let mut raw_spool: Option<crate::service::document_service::RawSpool> = None;
+    let mut raw_spool: Option<RawSpool> = None;
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -452,7 +451,7 @@ pub async fn upload_version(
     ApiPath(document_id): ApiPath<Uuid>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<VersionDto>), AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_upload {
         return Err(AppError::forbidden(
             "You do not have permission to upload a new version of this document",
@@ -465,7 +464,7 @@ pub async fn upload_version(
             AppError::bad_request("Malformed multipart upload")
         }
     })?;
-    let mut raw_spool: Option<crate::service::document_service::RawSpool> = None;
+    let mut raw_spool: Option<RawSpool> = None;
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -544,7 +543,7 @@ pub async fn get_document(
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
 ) -> Result<Json<DocumentDetail>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     Ok(Json(build_document_detail(&state, &ctx).await?))
 }
 
@@ -564,7 +563,7 @@ pub async fn update_document(
     ApiPath(document_id): ApiPath<Uuid>,
     ApiJson(req): ApiJson<UpdateDocumentRequest>,
 ) -> Result<Json<DocumentDetail>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_edit {
         return Err(AppError::forbidden("You do not have permission to edit this document"));
     }
@@ -626,17 +625,14 @@ pub async fn update_document(
                     "docType": new_doc_type.as_str(),
                     "classification": new_classification.as_str()
                 }))
-                .ip(ip),
+                .ip(ip.clone()),
         )
         .await?;
-    let updated_ctx = load_document_for_user(&state, &user, &ip_unavailable(), document_id).await;
-    let _ = updated_ctx;
-    let ctx = load_document_for_user(&state, &user, &crate::security::ClientIp(None), document_id).await?;
-    Ok(Json(build_document_detail(&state, &ctx).await?))
-}
-
-fn ip_unavailable() -> crate::security::ClientIp {
-    crate::security::ClientIp(None)
+    let updated_doc = repository::find_document(&state.pool, document_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Document not found"))?;
+    let updated_ctx = resolve_document_context(&state, &user, updated_doc).await?;
+    Ok(Json(build_document_detail(&state, &updated_ctx).await?))
 }
 
 pub async fn list_versions(
@@ -645,7 +641,7 @@ pub async fn list_versions(
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
 ) -> Result<Json<Vec<VersionDto>>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     let rows = sqlx::query_as::<_, VersionJoinRow>(
         "select v.*, up.full_name as uploaded_by_name, sg.full_name as signed_by_name \
          from document_versions v \
@@ -696,7 +692,7 @@ pub async fn download_version(
     ClientIp(ip): ClientIp,
     ApiPath((document_id, version_id)): ApiPath<(Uuid, Uuid)>,
 ) -> Result<Response, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     let version = repository::find_version_for_document(&state.pool, document_id, version_id)
         .await?
         .ok_or_else(|| AppError::not_found("Document version not found"))?;
@@ -707,7 +703,7 @@ pub async fn download_version(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(4);
     let handle = tokio::runtime::Handle::current();
     let audit_state = state.clone();
-    let audit_ip = ip.0.clone();
+    let audit_ip = ip.clone();
     let actor_id = user.id;
     let actor_email = user.email.clone();
     let case_id = ctx.doc.case_id;
@@ -831,7 +827,7 @@ pub async fn verify_version(
     ClientIp(ip): ClientIp,
     ApiPath((document_id, version_id)): ApiPath<(Uuid, Uuid)>,
 ) -> Result<Json<crate::service::document_service::VerifyResult>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     let version = repository::find_version_for_document(&state.pool, document_id, version_id)
         .await?
         .ok_or_else(|| AppError::not_found("Document version not found"))?;
@@ -880,7 +876,7 @@ pub async fn sign_version(
     ApiJson(req): ApiJson<SignatureRequest>,
 ) -> Result<Json<VersionDto>, AppError> {
     req.validate()?;
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_upload && !ctx.can_edit {
         return Err(AppError::forbidden(
             "You do not have permission to sign a version of this document",
@@ -956,7 +952,7 @@ pub async fn chain_of_custody(
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
 ) -> Result<Json<Vec<CustodyEntry>>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     let rows = sqlx::query_as::<_, CustodyEntry>(
         "select a.id, a.occurred_at, u.full_name as user_name, a.user_email, a.action, a.details, a.row_hash \
          from audit_log a left join users u on u.id = a.user_id \
@@ -989,7 +985,7 @@ pub async fn list_comments(
     ClientIp(ip): ClientIp,
     ApiPath(document_id): ApiPath<Uuid>,
 ) -> Result<Json<Vec<CommentDto>>, AppError> {
-    load_document_for_user(&state, &user, &ip, document_id).await?;
+    load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     let rows = sqlx::query_as::<_, CommentDto>(
         "select c.id, c.document_id, c.user_id, u.full_name as user_name, c.body, c.created_at \
          from document_comments c join users u on u.id = c.user_id \
@@ -1016,7 +1012,7 @@ pub async fn add_comment(
     ApiJson(req): ApiJson<CommentRequest>,
 ) -> Result<(StatusCode, Json<CommentDto>), AppError> {
     req.validate()?;
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_comment {
         return Err(AppError::forbidden("You do not have permission to comment on this document"));
     }
@@ -1062,7 +1058,7 @@ pub async fn document_retention_policy(
     ApiPath(document_id): ApiPath<Uuid>,
     ApiJson(req): ApiJson<RetentionAssignRequest>,
 ) -> Result<Json<DocumentDetail>, AppError> {
-    let ctx = load_document_for_user(&state, &user, &ip, document_id).await?;
+    let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_edit {
         return Err(AppError::forbidden("You do not have permission to change retention for this document"));
     }
@@ -1090,31 +1086,15 @@ pub async fn document_retention_policy(
                 .ip(ip),
         )
         .await?;
-    let ctx = load_document_for_user(&state, &user, &crate::security::ClientIp(None), document_id).await?;
-    Ok(Json(build_document_detail(&state, &ctx).await?))
+    let updated_doc = repository::find_document(&state.pool, document_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Document not found"))?;
+    let updated_ctx = resolve_document_context(&state, &user, updated_doc).await?;
+    Ok(Json(build_document_detail(&state, &updated_ctx).await?))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetentionAssignRequest {
     pub policy_id: Option<Uuid>,
-}
-
-#[allow(dead_code)]
-fn _upload_limit_hint() -> usize {
-    MAX_UPLOAD_BYTES
-}
-
-#[allow(dead_code)]
-fn _unused_query(_: ApiQuery<()>) {}
-
-#[allow(dead_code)]
-fn _stream_ext() {
-    let _ = futures_util::stream::empty::<()>();
-    let _ = std::marker::PhantomData::<dyn futures_util::Stream<Item = ()>>;
-}
-
-#[allow(dead_code)]
-fn _into_response_hint(e: AppError) -> Response {
-    e.into_response()
 }

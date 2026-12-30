@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::{PgHasArrayType, PgTypeInfo};
 use sqlx::Type;
 use uuid::Uuid;
 
@@ -221,12 +220,6 @@ impl DocumentType {
             "OTHER" => Some(DocumentType::Other),
             _ => None,
         }
-    }
-}
-
-impl PgHasArrayType for DocumentType {
-    fn array_type_info() -> PgTypeInfo {
-        PgTypeInfo::with_name("document_type")
     }
 }
 

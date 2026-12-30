@@ -198,7 +198,7 @@ pub fn is_valid_utf8_file(path: &Path) -> Result<bool, AppError> {
 
 fn validate_docx(path: &Path) -> Result<(), AppError> {
     let file = File::open(path)?;
-    let archive = ZipArchive::new(file).map_err(|_| file_type_error())?;
+    let mut archive = ZipArchive::new(file).map_err(|_| file_type_error())?;
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(file_type_error());
     }

@@ -10,7 +10,7 @@ use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use axum::Json;
 use chrono::{DateTime, Utc};
-use futures_util::stream::{self, StreamExt, TryStreamExt};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Row};
 use uuid::Uuid;

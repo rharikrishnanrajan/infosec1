@@ -110,7 +110,7 @@ impl AccessPolicy {
         )
     }
 
-    pub fn can_manage_members(self, role: UserRole, case_access: Option<AccessLevel>) -> bool {
+    pub fn can_manage_members(self, _role: UserRole, case_access: Option<AccessLevel>) -> bool {
         matches!(case_access, Some(level) if level.at_least(AccessLevel::Edit))
     }
 

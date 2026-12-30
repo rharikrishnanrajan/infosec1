@@ -59,16 +59,6 @@ fn var(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn required(name: &str, missing: &mut Vec<&'static str>) -> String {
-    match var(name) {
-        Some(v) => v,
-        None => {
-            missing.push(name);
-            String::new()
-        }
-    }
-}
-
 fn decode_b64(value: &str) -> Result<Vec<u8>, String> {
     STANDARD
         .decode(value)
@@ -350,12 +340,6 @@ impl Config {
     pub fn key(&self, id: &str) -> Option<&[u8; 32]> {
         self.encryption_keys.get(&id.to_ascii_lowercase())
     }
-}
-
-#[allow(dead_code)]
-fn _keep_required_used() {
-    let mut v = Vec::new();
-    let _ = required("", &mut v);
 }
 
 #[cfg(test)]

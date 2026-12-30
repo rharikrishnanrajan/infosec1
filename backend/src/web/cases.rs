@@ -271,7 +271,7 @@ pub async fn get_case(
     ClientIp(ip): ClientIp,
     ApiPath(case_id): ApiPath<Uuid>,
 ) -> Result<Json<CaseDto>, AppError> {
-    let info = load_case_for_user(&state, &user, &ip, case_id).await?;
+    let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     let _ = info;
     Ok(Json(load_case_dto(&state, &user, case_id).await?))
 }
@@ -294,7 +294,7 @@ pub async fn update_case(
     ApiPath(case_id): ApiPath<Uuid>,
     ApiJson(req): ApiJson<UpdateCaseRequest>,
 ) -> Result<Json<CaseDto>, AppError> {
-    let info = load_case_for_user(&state, &user, &ip, case_id).await?;
+    let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !info.can_edit() {
         return Err(AppError::forbidden("You do not have permission to edit this case"));
     }
@@ -402,7 +402,7 @@ pub async fn list_members(
     ClientIp(ip): ClientIp,
     ApiPath(case_id): ApiPath<Uuid>,
 ) -> Result<Json<Vec<MemberDto>>, AppError> {
-    load_case_for_user(&state, &user, &ip, case_id).await?;
+    load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     let sql = format!("{MEMBER_SELECT} where cm.case_id = $1 order by u.full_name asc");
     let rows = sqlx::query_as::<_, MemberDto>(&sql)
         .bind(case_id)
@@ -424,7 +424,7 @@ pub async fn put_member(
     ApiPath((case_id, target_id)): ApiPath<(Uuid, Uuid)>,
     ApiJson(req): ApiJson<AddMemberRequest>,
 ) -> Result<Json<MemberDto>, AppError> {
-    let info = load_case_for_user(&state, &user, &ip, case_id).await?;
+    let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !state.policy.can_manage_members(user.role, info.effective) {
         return Err(AppError::forbidden("You do not have permission to manage this case team"));
     }
@@ -477,7 +477,7 @@ pub async fn delete_member(
     ClientIp(ip): ClientIp,
     ApiPath((case_id, target_id)): ApiPath<(Uuid, Uuid)>,
 ) -> Result<StatusCode, AppError> {
-    let info = load_case_for_user(&state, &user, &ip, case_id).await?;
+    let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !state.policy.can_manage_members(user.role, info.effective) {
         return Err(AppError::forbidden("You do not have permission to manage this case team"));
     }
@@ -520,7 +520,7 @@ pub async fn case_documents(
     ApiPath(case_id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<CaseDocumentsQuery>,
 ) -> Result<Json<Page<crate::web::documents::DocumentSummary>>, AppError> {
-    let info = load_case_for_user(&state, &user, &ip, case_id).await?;
+    let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     let page_q = PageQuery {
         page: query.page,
         size: query.size,
