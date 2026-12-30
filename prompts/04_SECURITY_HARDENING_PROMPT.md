@@ -1,6 +1,6 @@
 # Prompt: Security audit, hardening and pre-launch checks for Infosec
 
-Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\infosec`** open as the workspace. Run it **after** the backend, frontend and deployment setup have produced working code. Read first (where present): `docs/API_CONTRACT.md`, `docs/DESIGN.md`, `legal/`, and the other prompts in `prompts/`.
+Paste everything below into your AI coding tool (Claude Code, Cursor, Copilot Chat or similar) with **`D:\infosec`** open as the workspace. Run it **after** the backend, frontend and deployment prompts have produced working code. Read first: `docs/API_CONTRACT.md`, `docs/DESIGN.md`, `legal/`, and the other prompts in `prompts/`.
 
 ---
 
@@ -16,7 +16,7 @@ Be honest about limits: nobody can promise "no vulnerabilities". Your job is to 
 - **Backend:** Rust (Axum, SQLx) in `D:\infosec\backend`, REST API under `/api`, stateless JWT in the `Authorization` header, BCrypt passwords, role and per-case access (`AccessPolicy`), hash-chained audit log, AES-256-GCM file encryption with keys from environment variables.
 - **Data:** Supabase Postgres (the backend connects through the pooler; row-level security is on for every table with no policies; the audit and version-protection triggers exist) and a **private** Supabase Storage bucket `documents` that holds only encrypted files. Supabase project ID `cobiuuizvfloffsapjeq`.
 - **Hosting:** Docker images, Kubernetes manifests (Kustomize) and a Jenkins pipeline, all in `D:\infosec\deploy`; target AWS EKS behind an ALB ingress.
-- **Secrets:** real values live only in `D:\infosec\backend\.env` (git-ignored). **Never open, print, copy, log or commit it.** If you must check which names exist, read only `backend/.env.example`.
+- **Secrets:** real values live only in `D:\infosec\.env` (git-ignored). **Never open, print, copy, log or commit it.** If you must check which names exist, read only `.env.example`.
 
 ## Scope decisions (read before you add features)
 
@@ -51,11 +51,11 @@ This is a **private, authenticated application, not a public marketing site.** S
 
 ## Phase 0: Inventory and threat model (no changes)
 
-List every entry point: all routes in the frontend, all endpoints in the backend (compare with `docs/API_CONTRACT.md`, flag any undocumented endpoint), health/metrics and Swagger endpoints, file upload and download paths, outbound calls (Supabase, SMTP), the Docker, Kubernetes and Jenkins surfaces, and every environment variable. Write a short threat model: who the attackers are (outsider, a logged-in user of the wrong role, a user of another case, a malicious insider, a stolen token, someone with access to storage or backups), what they want, and where the system is exposed. Save it as `docs/THREAT_MODEL.md`.
+List every entry point: all routes in the frontend, all endpoints in the backend (compare with `docs/API_CONTRACT.md`, flag any undocumented endpoint), actuator and Swagger endpoints, file upload and download paths, outbound calls (Supabase, SMTP), the Docker, Kubernetes and Jenkins surfaces, and every environment variable. Write a short threat model: who the attackers are (outsider, a logged-in user of the wrong role, a user of another case, a malicious insider, a stolen token, someone with access to storage or backups), what they want, and where the system is exposed. Save it as `docs/THREAT_MODEL.md`.
 
 ## Phase 1: Secrets, keys and Git
 
-1. Scan the **working tree and the full Git history** for secrets with `gitleaks` (and `trufflehog` if available). Check `backend/.env.example` contains **names/placeholders only**.
+1. Scan the **working tree and the full Git history** for secrets with `gitleaks` (and `trufflehog` if available). Check `.env.example` contains **names only**.
 2. Check `.gitignore` and `.dockerignore` files keep `.env*`, keys and Kubernetes secrets out of Git and images. Check that no image layer, build argument or Kubernetes ConfigMap contains a secret.
 3. **Front end:** build the frontend and search `dist/` (including source maps) for keys, tokens, `sb_secret_`, `sb_publishable_`, JWT secrets, passwords, internal URLs and file paths. Only `API_BASE_URL` may appear (search the `.wasm` file too). Turn **source maps off** in production builds. The Supabase client library must not be present.
 4. **Backend:** confirm that every secret comes from an environment variable, that startup in the `prod` profile fails if a required secret is missing or weak (JWT secret under 32 bytes, encryption key not 32 bytes), that nothing secret is logged (check logging statements and request logging), and that error responses never contain secrets, SQL or stack traces.
@@ -70,10 +70,10 @@ List every entry point: all routes in the frontend, all endpoints in the backend
 - **Admin protection:** only ADMIN can change roles or statuses; nobody can promote themselves; the last active ADMIN cannot be disabled or demoted; sensitive admin actions are audited. Recommend and, **if I agree**, design two-step verification (TOTP) for ADMIN accounts (the `two_factor_enabled` column exists but the API contract has no endpoints for it; propose the contract change first).
 
 **Authorization (the most important part)**
-- **Every endpoint requires authentication** except `/api/auth/login`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/health`. Prove it with an automated test that calls every mapped endpoint without a token and expects 401.
+- **Every endpoint requires authentication** except `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, and `/actuator/health`. Prove it with an automated test that calls every mapped endpoint without a token and expects 401.
 - **Role and case access (IDOR and privilege escalation):** write an automated test matrix: each of the six roles against each endpoint, plus "user not in the case", "VIEW-only member", "expired share", "revoked share", "SECRET document without clearance". Test that IDs belonging to other cases cannot be read or changed by guessing UUIDs. Test that listing, search, dashboard, notifications, audit and reports never leak data the caller may not see.
-- **Hidden admin routes are not security.** Admin screens are hidden in the UI by role, but every admin endpoint must enforce `ADMIN` on the server (an extractor or `AccessPolicy` check). Optionally restrict admin APIs further (for example, require a recent login or MFA). Check path-matching bypasses: trailing slashes, double encoding, `..`, case differences, HTTP method override, and `/api/...` versus health/metrics and Swagger paths.
-- **Mass assignment:** handlers accept DTOs only; no entity is bound from request bodies; clients cannot set `role`, `status`, `created_by`, `id`, `approval_status`, `sha256` or storage paths.
+- **Hidden admin routes are not security.** Admin screens are hidden in the UI by role, but every admin endpoint must enforce `ADMIN` on the server (an extractor or `AccessPolicy` check). Optionally restrict admin APIs further (for example, require a recent login or MFA). Check path-matching bypasses: trailing slashes, double encoding, `..`, case differences, HTTP method override, and `/api/...` versus actuator and Swagger paths.
+- **Mass assignment:** controllers accept DTOs only; no entity is bound from request bodies; clients cannot set `role`, `status`, `created_by`, `id`, `approval_status`, `sha256` or storage paths.
 - Legal gate: the `LEGAL_ACCEPTANCE_REQUIRED` check cannot be bypassed.
 
 **Input and injection**
@@ -87,7 +87,7 @@ List every entry point: all routes in the frontend, all endpoints in the backend
 - **CORS:** only the exact frontend origin(s) from `APP_CORS_ALLOWED_ORIGINS`, specific methods and headers, no wildcard, no credentials unless needed. Test with a foreign origin.
 - **CSRF:** the API uses a bearer token in a header and no auth cookies, so CSRF protection is not needed; verify that **no cookie-based authentication exists** and say so in the report.
 - **Security headers** on every API response: `Cache-Control: no-store` for API and downloads, `X-Content-Type-Options: nosniff`, `Strict-Transport-Security` (when behind HTTPS), `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
-- **Debug off:** release build only, no debug routes or features, error responses with no stack traces or internal messages, Swagger UI disabled or admin-only in `prod`, `/api-docs/openapi.json` protected, the health and metrics routes expose only `health` (and `/metrics` only inside the cluster or behind authentication), any test endpoints absent.
+- **Debug off:** release build only, no debug routes or features, error responses with no stack traces or internal messages , Swagger UI disabled or admin-only in `prod`, `/v3/api-docs` protected, the health and metrics routes expose only `health` (and `prometheus` only inside the cluster or behind authentication), any test endpoints absent.
 - Logging: no passwords, tokens, keys, file contents or full personal data in logs; audit log entries hold ids and hashes only.
 - **Encryption module review:** read the implementation against the "IVE1" format in `prompts/01_BACKEND_PROMPT.md`. Check: random nonces never reused, AAD binding, the key never logged or returned, constant-time-safe failures, tests for tampering, truncation, wrong path and wrong key. Flag any deviation as High.
 - **Audit log:** confirm there is no code path that can update or delete audit rows, and that `verify_audit_chain()` reports valid.
@@ -111,11 +111,11 @@ List every entry point: all routes in the frontend, all endpoints in the backend
 
 - **HTTPS everywhere:** the ALB redirects HTTP to HTTPS with a valid ACM certificate, modern TLS policy, **HSTS** (start with a short max-age, then raise it), no mixed content.
 - **Nginx:** security headers from Phase 3, no directory listing, no server version, only the needed methods, `/healthz` only.
-- **Exposed files check:** request `/.env`, `/.git/config`, `/metrics`, `/swagger-ui.html`, `/api-docs/openapi.json`, `/*.map`, `/backup.zip`, `/robots.txt` against the running images and the ingress, and report each result. None of the first six may be reachable.
+- **Exposed files check:** request `/.env`, `/.git/config`, `/actuator/env`, `/actuator/heapdump`, `/swagger-ui.html`, `/v3/api-docs`, `/*.map`, `/backup.zip`, `/robots.txt` against the running images and the ingress, and report each result. None of the first seven may be reachable.
 - **Dockerfiles:** run `hadolint`; non-root, pinned base images, no secrets, minimal packages, no build tools in the runtime image, read-only root filesystem.
 - **Kubernetes:** run `kube-linter` or `kubesec` or `checkov`; security contexts, no privileged pods, resource limits, a NetworkPolicy that only allows what is needed, RBAC limited to the namespace, **Secrets** only from the secure creation script, and a note on enabling EKS secrets encryption with KMS. No `latest` tags.
 - **Jenkins:** no secrets in the Jenkinsfile, scoped credentials, the Docker socket is not world-writable, Jenkins itself is behind HTTPS and not open to the whole internet, and the SonarQube and Prometheus ports are not public. **Check `deploy` scripts and docs against the old security-group settings that opened many ports to everyone.**
-- **Email:** the `SMTP_FROM` domain has SPF, DKIM and DMARC records (give me the DNS records to add), and reset and invite emails contain no confidential data.
+- **Email:** the `MAIL_FROM` domain has SPF, DKIM and DMARC records (give me the DNS records to add), and reset and invite emails contain no confidential data.
 - **Backups and recovery:** document and test how to restore the database, and how the file encryption keys are stored and recovered.
 
 ## Phase 5: Dependencies and unused code
@@ -145,7 +145,7 @@ Verify and fix only what is relevant: working forms with clear validation, error
 
 - Every endpoint rejects unauthenticated access, and the role and case access test matrix passes.
 - No secret appears in the working tree, Git history, images, logs or the built frontend, and the secrets that must be rotated are listed.
-- Security headers, CSP, HTTPS, CORS and rate limiting are in place and tested; debug features, Swagger and metrics are not exposed in production; the exposed-files check passes.
+- Security headers, CSP, HTTPS, CORS and rate limiting are in place and tested; debug features, Swagger and Actuator are not exposed in production; the exposed-files check passes.
 - No High or Critical finding remains unaddressed (fixed, or explicitly accepted by me with a reason).
 - `docs/THREAT_MODEL.md`, `docs/SECURITY_REPORT.md` and `docs/SECURITY.md` exist, and all tests and scans are repeatable by one documented command list.
 
