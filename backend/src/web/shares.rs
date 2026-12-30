@@ -88,6 +88,16 @@ pub async fn create_share(
             "Documents can only be shared with active users",
         ));
     }
+    // Lock the parent document so two concurrent share requests for the same document and
+    // user cannot both pass the duplicate check (the schema has no unique index for shares).
+    let mut tx = state.pool.begin().await?;
+    let locked = sqlx::query("select id from documents where id = $1 for update")
+        .bind(document_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if locked.is_none() {
+        return Err(AppError::not_found("Document not found"));
+    }
     let existing: Option<Uuid> = sqlx::query_scalar(
         "select id from document_shares \
          where document_id = $1 and shared_with = $2 and revoked_at is null \
@@ -95,7 +105,7 @@ pub async fn create_share(
     )
     .bind(document_id)
     .bind(target.id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if existing.is_some() {
         return Err(AppError::conflict_code(
@@ -114,8 +124,9 @@ pub async fn create_share(
     .bind(user.id)
     .bind(req.access)
     .bind(req.expires_at)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     if let Err(err) = notification_service::notify(
         &state.pool,
@@ -235,7 +246,7 @@ pub async fn revoke_share(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct WithMeDto {
     pub share_id: Uuid,

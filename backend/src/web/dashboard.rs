@@ -1,4 +1,4 @@
-use crate::domain::{DocumentType, UserRole};
+use crate::domain::UserRole;
 use crate::error::AppError;
 use crate::security::auth::AuthUser;
 use crate::state::AppState;
@@ -124,21 +124,34 @@ pub async fn dashboard(
     let recent_activity = sqlx::query_as::<_, DashboardActivity>(
         "select a.id, a.occurred_at, a.user_id, u.full_name as user_name, a.user_email, a.action, \
            a.entity_type, a.entity_id, a.case_id, c.case_number, \
-           case when a.details ? 'documentId' then (a.details->>'documentId')::uuid \
+           case when a.details ? 'documentId' \
+                     and (a.details->>'documentId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+                then (a.details->>'documentId')::uuid \
                 when a.entity_type in ('DOCUMENT','DOCUMENT_VERSION') then a.entity_id \
                 else null end as document_id, \
            a.details \
          from audit_log a \
          left join users u on u.id = a.user_id \
          left join cases c on c.id = a.case_id \
+         left join documents d on d.id = \
+           case when a.details ? 'documentId' \
+                     and (a.details->>'documentId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+                then (a.details->>'documentId')::uuid \
+                when a.entity_type in ('DOCUMENT','DOCUMENT_VERSION') then a.entity_id \
+                else null end \
          where ($2 \
                 or a.user_id = $1 \
                 or (a.case_id is not null and (c.lead_officer_id = $1 \
                     or exists (select 1 from case_members cm where cm.case_id = a.case_id and cm.user_id = $1)))) \
+           and (d.id is null or d.classification <> 'SECRET' or $3 \
+                or c.lead_officer_id = $1 \
+                or exists (select 1 from case_members cm2 where cm2.case_id = d.case_id \
+                           and cm2.user_id = $1 and cm2.access = 'EDIT')) \
          order by a.id desc limit 8",
     )
     .bind(user.id)
     .bind(see_all)
+    .bind(secret_cleared)
     .fetch_all(&state.pool)
     .await?;
 
@@ -151,6 +164,3 @@ pub async fn dashboard(
         recent_activity,
     }))
 }
-
-#[allow(dead_code)]
-fn _type_hint(_: DocumentType) {}

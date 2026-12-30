@@ -5,8 +5,6 @@ use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::VerifyingKey as P256VerifyingKey;
 use p256::pkcs8::DecodePublicKey as _;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey as RsaVerifyingKey};
-use rsa::pkcs8::DecodePublicKey as _;
-use rsa::signature::Verifier as _;
 use rsa::RsaPublicKey;
 use sha2::{Digest, Sha256};
 
@@ -62,7 +60,10 @@ pub fn verify_signature(
     let digest_bytes = hex::decode(sha256_hex)
         .map_err(|_| AppError::validation("sha256", "Invalid stored document hash"))?;
     if digest_bytes.len() != 32 {
-        return Err(AppError::validation("sha256", "Invalid stored document hash"));
+        return Err(AppError::validation(
+            "sha256",
+            "Invalid stored document hash",
+        ));
     }
     let signature_bytes = STANDARD
         .decode(signature_base64.trim())
@@ -137,7 +138,7 @@ mod tests {
 
     #[test]
     fn ecdsa_p256_round_trip() {
-        use p256::ecdsa::{SigningKey, signature::Signer as _};
+        use p256::ecdsa::{signature::Signer as _, SigningKey};
         let signing = SigningKey::random(&mut OsRng);
         let verifying = signing.verifying_key();
         let pem = verifying.to_public_key_pem(LineEnding::LF).unwrap();
@@ -154,7 +155,10 @@ mod tests {
     #[test]
     fn invalid_key_rejected() {
         assert!(validate_public_key("not a pem").is_err());
-        assert!(validate_public_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----").is_err());
+        assert!(
+            validate_public_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----")
+                .is_err()
+        );
     }
 
     #[test]

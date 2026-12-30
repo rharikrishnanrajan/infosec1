@@ -10,10 +10,12 @@ pub async fn issue_token(pool: &PgPool, user_id: Uuid, ttl: Duration) -> Result<
     let (raw, hash) = generate_reset_token();
     let expires_at = Utc::now() + ttl;
     let mut tx = pool.begin().await?;
-    sqlx::query("update password_reset_tokens set used_at = now() where user_id = $1 and used_at is null")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "update password_reset_tokens set used_at = now() where user_id = $1 and used_at is null",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "insert into password_reset_tokens (user_id, token_hash, expires_at) values ($1, $2, $3)",
     )

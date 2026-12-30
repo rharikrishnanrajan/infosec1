@@ -160,7 +160,10 @@ pub async fn invite_user(
             .fetch_optional(&state.pool)
             .await?;
     if existing.is_some() {
-        return Err(AppError::conflict_code("A user with this email already exists", "EMAIL_EXISTS"));
+        return Err(AppError::conflict_code(
+            "A user with this email already exists",
+            "EMAIL_EXISTS",
+        ));
     }
     if let Some(badge) = &badge_id {
         let existing: Option<Uuid> = sqlx::query_scalar("select id from users where badge_id = $1")
@@ -168,7 +171,10 @@ pub async fn invite_user(
             .fetch_optional(&state.pool)
             .await?;
         if existing.is_some() {
-            return Err(AppError::conflict_code("This badge ID is already in use", "BADGE_EXISTS"));
+            return Err(AppError::conflict_code(
+                "This badge ID is already in use",
+                "BADGE_EXISTS",
+            ));
         }
     }
     let created = sqlx::query_as::<_, User>(
@@ -276,10 +282,7 @@ pub async fn update_user(
     let loses_admin = target.role == UserRole::Admin
         && target.status == UserStatus::Active
         && (req.role.map(|r| r != UserRole::Admin).unwrap_or(false)
-            || req
-                .status
-                .map(|s| s != UserStatus::Active)
-                .unwrap_or(false));
+            || req.status.map(|s| s != UserStatus::Active).unwrap_or(false));
     if loses_admin {
         let other_admins: i64 = sqlx::query_scalar(
             "select count(*)::bigint from users where role = 'ADMIN' and status = 'ACTIVE' and id <> $1",
@@ -361,7 +364,11 @@ pub async fn lookup_users(
     .await?;
     Ok(Json(
         rows.into_iter()
-            .map(|(id, full_name, role)| LookupDto { id, full_name, role })
+            .map(|(id, full_name, role)| LookupDto {
+                id,
+                full_name,
+                role,
+            })
             .collect(),
     ))
 }
@@ -411,7 +418,10 @@ pub async fn create_department(
     req.validate()?;
     let name = req.name.trim();
     if name.is_empty() || name.chars().any(|c| c.is_control()) {
-        return Err(AppError::validation("name", "Enter a valid department name"));
+        return Err(AppError::validation(
+            "name",
+            "Enter a valid department name",
+        ));
     }
     let existing: Option<Uuid> =
         sqlx::query_scalar("select id from departments where lower(name) = lower($1)")
@@ -419,22 +429,23 @@ pub async fn create_department(
             .fetch_optional(&state.pool)
             .await?;
     if existing.is_some() {
-        return Err(AppError::conflict("A department with this name already exists"));
+        return Err(AppError::conflict(
+            "A department with this name already exists",
+        ));
     }
-    let created = sqlx::query_as::<_, Department>(
-        "insert into departments (name) values ($1) returning *",
-    )
-    .bind(name)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|e| {
-        if let sqlx::Error::Database(db) = &e {
-            if db.code().as_deref() == Some("23505") {
-                return AppError::conflict("A department with this name already exists");
-            }
-        }
-        AppError::from(e)
-    })?;
+    let created =
+        sqlx::query_as::<_, Department>("insert into departments (name) values ($1) returning *")
+            .bind(name)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|e| {
+                if let sqlx::Error::Database(db) = &e {
+                    if db.code().as_deref() == Some("23505") {
+                        return AppError::conflict("A department with this name already exists");
+                    }
+                }
+                AppError::from(e)
+            })?;
     state
         .audit
         .log(

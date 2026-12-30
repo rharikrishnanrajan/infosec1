@@ -64,7 +64,11 @@ impl<'a> NewAudit<'a> {
 }
 
 pub fn valid_ip(ip: Option<String>) -> Option<String> {
-    ip.and_then(|raw| raw.parse::<std::net::IpAddr>().ok().map(|parsed| parsed.to_string()))
+    ip.and_then(|raw| {
+        raw.parse::<std::net::IpAddr>()
+            .ok()
+            .map(|parsed| parsed.to_string())
+    })
 }
 
 #[derive(Debug, Clone)]

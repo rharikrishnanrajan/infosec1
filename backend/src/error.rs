@@ -21,13 +21,22 @@ pub enum AppError {
         code: Option<String>,
     },
     #[error("{message}")]
-    Unauthorized { message: String, code: Option<String> },
+    Unauthorized {
+        message: String,
+        code: Option<String>,
+    },
     #[error("{message}")]
-    Forbidden { message: String, code: Option<String> },
+    Forbidden {
+        message: String,
+        code: Option<String>,
+    },
     #[error("{message}")]
     NotFound { message: String },
     #[error("{message}")]
-    Conflict { message: String, code: Option<String> },
+    Conflict {
+        message: String,
+        code: Option<String>,
+    },
     #[error("File too large")]
     PayloadTooLarge,
     #[error("{message}")]
@@ -145,7 +154,7 @@ impl AppError {
         }
     }
 
-    pub fn body(&self) -> ErrorBody {
+    fn body(&self) -> ErrorBody {
         let status = self.status();
         let error = status.canonical_reason().unwrap_or("Error").to_string();
         let (message, code, field_errors) = match self {
@@ -200,10 +209,9 @@ impl IntoResponse for AppError {
         // The path is filled in by the request middleware when known.
         body.path = String::new();
         let mut response = (status, Json(body)).into_response();
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        );
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if let AppError::TooManyRequests { retry_after, .. } = self {
             if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
                 response.headers_mut().insert(header::RETRY_AFTER, value);
@@ -240,7 +248,12 @@ impl From<validator::ValidationErrors> for AppError {
         for (field, errors) in err.field_errors() {
             let msg = errors
                 .first()
-                .map(|e| e.message.clone().map(|m| m.to_string()).unwrap_or_else(|| e.code.to_string()))
+                .map(|e| {
+                    e.message
+                        .clone()
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| e.code.to_string())
+                })
                 .unwrap_or_else(|| "is invalid".to_string());
             map.insert(field.to_string(), msg);
         }
@@ -277,22 +290,27 @@ pub async fn normalize_error_response(
             .unwrap_or(false);
         if is_json {
             let (mut parts, body) = response.into_parts();
-            if let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await {
-                if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    if let Some(obj) = value.as_object_mut() {
-                        obj.entry("path").or_insert_with(|| serde_json::Value::String(path));
-                    }
-                    if let Ok(json) = serde_json::to_vec(&value) {
-                        parts.headers.insert(
-                            header::CONTENT_LENGTH,
-                            HeaderValue::from_str(&json.len().to_string()).unwrap_or(HeaderValue::from_static("0")),
-                        );
-                        let new_body = axum::body::Body::from(json);
-                        return Response::from_parts(parts, new_body);
-                    }
+            match axum::body::to_bytes(body, 256 * 1024).await {
+                Ok(bytes) => {
+                    let output = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        Ok(mut value) => {
+                            if let Some(obj) = value.as_object_mut() {
+                                obj.entry("path")
+                                    .or_insert_with(|| serde_json::Value::String(path));
+                            }
+                            serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
+                        }
+                        Err(_) => bytes.to_vec(),
+                    };
+                    parts.headers.insert(
+                        header::CONTENT_LENGTH,
+                        HeaderValue::from_str(&output.len().to_string())
+                            .unwrap_or(HeaderValue::from_static("0")),
+                    );
+                    return Response::from_parts(parts, axum::body::Body::from(output));
                 }
+                Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
             }
-            return Response::from_parts(parts, axum::body::Body::empty());
         }
     }
     response

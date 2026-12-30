@@ -2,7 +2,7 @@ use crate::error::AppError;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -55,14 +55,12 @@ impl FileKind {
 /// Sanitizes the client-supplied file name for display/storage in the database only.
 /// Storage object paths never include the original name.
 pub fn sanitize_file_name(raw: &str) -> Result<String, AppError> {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if base.is_empty()
         || base.len() > MAX_FILE_NAME_LEN
-        || base.chars().any(|c| c == '\r' || c == '\n' || c == '\0' || c.is_control())
+        || base
+            .chars()
+            .any(|c| c == '\r' || c == '\n' || c == '\0' || c.is_control())
         || base == "."
         || base == ".."
     {
@@ -88,7 +86,10 @@ fn file_type_error() -> AppError {
 
 /// Validates the real file content (not only the extension) and returns the detected type.
 /// Checks size <= 50 MB, extension consistency, magic/structure, and TXT UTF-8 validity.
-pub fn validate_plaintext_file(path: &Path, original_file_name: &str) -> Result<FileKind, AppError> {
+pub fn validate_plaintext_file(
+    path: &Path,
+    original_file_name: &str,
+) -> Result<FileKind, AppError> {
     let meta = std::fs::metadata(path)?;
     if meta.len() > crate::config::MAX_UPLOAD_BYTES as u64 {
         return Err(AppError::PayloadTooLarge);
@@ -124,7 +125,11 @@ pub fn validate_plaintext_file(path: &Path, original_file_name: &str) -> Result<
             FileKind::Jpeg => mime == "image/jpeg",
             FileKind::Png => mime == "image/png",
             FileKind::Docx => mime == "application/zip" || mime.contains("openxmlformats"),
-            FileKind::Doc => mime == "application/x-ole-storage" || mime.contains("msword") || mime.contains("ole"),
+            FileKind::Doc => {
+                mime == "application/x-ole-storage"
+                    || mime.contains("msword")
+                    || mime.contains("ole")
+            }
             FileKind::Txt => true,
         };
         if !ok {
@@ -309,6 +314,9 @@ fn extract_docx(path: &Path) -> Option<String> {
 
 /// Writes a synthetic plaintext fixture for tests.
 #[cfg(test)]
+use std::io::Write;
+
+#[cfg(test)]
 pub fn write_fixture(dir: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let p = dir.join(name);
     let mut f = File::create(&p).unwrap();
@@ -325,7 +333,10 @@ mod tests {
     fn validates_txt_and_rejects_binary_as_txt() {
         let dir = tempdir().unwrap();
         let txt = write_fixture(dir.path(), "notes.txt", b"hello world\nsecond line");
-        assert_eq!(validate_plaintext_file(&txt, "notes.txt").unwrap(), FileKind::Txt);
+        assert_eq!(
+            validate_plaintext_file(&txt, "notes.txt").unwrap(),
+            FileKind::Txt
+        );
         let bad = write_fixture(dir.path(), "bad.txt", &[0xff, 0xfe, 0x00, 0x01]);
         assert!(validate_plaintext_file(&bad, "bad.txt").is_err());
         // Content is PDF but extension says txt.
@@ -337,13 +348,33 @@ mod tests {
     fn validates_magic_types_and_extension() {
         let dir = tempdir().unwrap();
         let pdf = write_fixture(dir.path(), "a.pdf", b"%PDF-1.7\n1 0 obj\n");
-        assert_eq!(validate_plaintext_file(&pdf, "a.pdf").unwrap(), FileKind::Pdf);
+        assert_eq!(
+            validate_plaintext_file(&pdf, "a.pdf").unwrap(),
+            FileKind::Pdf
+        );
         let jpg = write_fixture(dir.path(), "a.jpg", &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]);
-        assert_eq!(validate_plaintext_file(&jpg, "a.jpg").unwrap(), FileKind::Jpeg);
-        let png = write_fixture(dir.path(), "a.png", &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]);
-        assert_eq!(validate_plaintext_file(&png, "a.png").unwrap(), FileKind::Png);
-        let doc = write_fixture(dir.path(), "a.doc", &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0]);
-        assert_eq!(validate_plaintext_file(&doc, "a.doc").unwrap(), FileKind::Doc);
+        assert_eq!(
+            validate_plaintext_file(&jpg, "a.jpg").unwrap(),
+            FileKind::Jpeg
+        );
+        let png = write_fixture(
+            dir.path(),
+            "a.png",
+            &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0],
+        );
+        assert_eq!(
+            validate_plaintext_file(&png, "a.png").unwrap(),
+            FileKind::Png
+        );
+        let doc = write_fixture(
+            dir.path(),
+            "a.doc",
+            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0],
+        );
+        assert_eq!(
+            validate_plaintext_file(&doc, "a.doc").unwrap(),
+            FileKind::Doc
+        );
         let exe = write_fixture(dir.path(), "a.exe", b"MZ\x90\x00");
         assert!(validate_plaintext_file(&exe, "a.exe").is_err());
         let mismatch = write_fixture(dir.path(), "a.png", b"%PDF-1.4\n");
@@ -358,7 +389,8 @@ mod tests {
         {
             let file = File::create(&path).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            zip.start_file("[Content_Types].xml", SimpleFileOptions::default()).unwrap();
+            zip.start_file("[Content_Types].xml", SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(b"<Types/>").unwrap();
             zip.finish().unwrap();
         }
@@ -368,13 +400,18 @@ mod tests {
         {
             let file = File::create(&good).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            zip.start_file("[Content_Types].xml", SimpleFileOptions::default()).unwrap();
+            zip.start_file("[Content_Types].xml", SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(b"<Types/>").unwrap();
-            zip.start_file("word/document.xml", SimpleFileOptions::default()).unwrap();
+            zip.start_file("word/document.xml", SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(br#"<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Hello secret</w:t></w:r></w:p></w:body></w:document>"#).unwrap();
             zip.finish().unwrap();
         }
-        assert_eq!(validate_plaintext_file(&good, "good.docx").unwrap(), FileKind::Docx);
+        assert_eq!(
+            validate_plaintext_file(&good, "good.docx").unwrap(),
+            FileKind::Docx
+        );
         let text = extract_text(&good, FileKind::Docx, true).unwrap();
         assert!(text.contains("Hello secret"));
         assert!(extract_text(&good, FileKind::Docx, false).is_none());
@@ -382,7 +419,10 @@ mod tests {
 
     #[test]
     fn file_name_sanitization() {
-        assert_eq!(sanitize_file_name("C:\\Users\\a\\report.pdf").unwrap(), "report.pdf");
+        assert_eq!(
+            sanitize_file_name("C:\\Users\\a\\report.pdf").unwrap(),
+            "report.pdf"
+        );
         assert_eq!(sanitize_file_name("../report.pdf").unwrap(), "report.pdf");
         assert!(sanitize_file_name("bad\r\nname.pdf").is_err());
         assert!(sanitize_file_name("").is_err());

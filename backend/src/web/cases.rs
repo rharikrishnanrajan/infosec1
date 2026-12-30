@@ -1,9 +1,9 @@
 use crate::audit::NewAudit;
-use crate::domain::{AccessLevel, CaseMember, CaseRow, CaseStatus, ClassificationLevel, UserRole, UserStatus};
+use crate::domain::{AccessLevel, CaseRow, CaseStatus, ClassificationLevel, UserRole, UserStatus};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
-use crate::service::access::{load_case_for_user, resolve_case_access};
+use crate::service::access::load_case_for_user;
 use crate::state::AppState;
 use crate::web::common::{parse_sort, Page, PageQuery};
 use crate::web::documents::query_case_documents;
@@ -74,7 +74,11 @@ fn to_case_dto(state: &AppState, user: &AuthUser, row: CaseJoinRow) -> CaseDto {
     }
 }
 
-async fn load_case_dto(state: &AppState, user: &AuthUser, case_id: Uuid) -> Result<CaseDto, AppError> {
+async fn load_case_dto(
+    state: &AppState,
+    user: &AuthUser,
+    case_id: Uuid,
+) -> Result<CaseDto, AppError> {
     let row = sqlx::query_as::<_, CaseJoinRow>(
         "select c.*, u.full_name as lead_officer_name, \
            (select count(*) from case_members cm where cm.case_id = c.id)::bigint as member_count, \
@@ -152,7 +156,10 @@ pub async fn list_cases(
         .bind(page * size)
         .fetch_all(&state.pool)
         .await?;
-    let content = rows.into_iter().map(|r| to_case_dto(&state, &user, r)).collect();
+    let content = rows
+        .into_iter()
+        .map(|r| to_case_dto(&state, &user, r))
+        .collect();
     Ok(Json(Page::new(content, page, size, total)))
 }
 
@@ -176,12 +183,17 @@ pub async fn create_case(
     ApiJson(req): ApiJson<CreateCaseRequest>,
 ) -> Result<(StatusCode, Json<CaseDto>), AppError> {
     if !state.policy.can_create_case(user.role) {
-        return Err(AppError::forbidden("You do not have permission to create cases"));
+        return Err(AppError::forbidden(
+            "You do not have permission to create cases",
+        ));
     }
     req.validate()?;
     let case_number = req.case_number.trim();
     if case_number.is_empty() || case_number.chars().any(|c| c.is_control() || c == '/') {
-        return Err(AppError::validation("caseNumber", "Enter a valid case number"));
+        return Err(AppError::validation(
+            "caseNumber",
+            "Enter a valid case number",
+        ));
     }
     let title = req.title.trim();
     if title.is_empty() || title.chars().any(|c| c.is_control()) {
@@ -195,7 +207,10 @@ pub async fn create_case(
         .map(|s| s.to_string());
     if let Some(desc) = &description {
         if desc.contains('\0') {
-            return Err(AppError::validation("description", "Description contains invalid characters"));
+            return Err(AppError::validation(
+                "description",
+                "Description contains invalid characters",
+            ));
         }
     }
     let lead = repository::find_user_by_id(&state.pool, req.lead_officer_id)
@@ -262,7 +277,10 @@ pub async fn create_case(
                 .ip(ip),
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(load_case_dto(&state, &user, created.id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(load_case_dto(&state, &user, created.id).await?),
+    ))
 }
 
 pub async fn get_case(
@@ -296,7 +314,9 @@ pub async fn update_case(
 ) -> Result<Json<CaseDto>, AppError> {
     let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !info.can_edit() {
-        return Err(AppError::forbidden("You do not have permission to edit this case"));
+        return Err(AppError::forbidden(
+            "You do not have permission to edit this case",
+        ));
     }
     let new_title = match req.title {
         Some(t) => {
@@ -312,9 +332,16 @@ pub async fn update_case(
         Some(Some(d)) => {
             let d = d.trim().to_string();
             if d.len() > 5000 || d.contains('\0') {
-                return Err(AppError::validation("description", "Description contains invalid characters"));
+                return Err(AppError::validation(
+                    "description",
+                    "Description contains invalid characters",
+                ));
             }
-            if d.is_empty() { None } else { Some(d) }
+            if d.is_empty() {
+                None
+            } else {
+                Some(d)
+            }
         }
         Some(None) => None,
         None => info.case.description.clone(),
@@ -327,7 +354,10 @@ pub async fn update_case(
                 .await?
                 .ok_or_else(|| AppError::validation("leadOfficerId", "Lead officer not found"))?;
             if lead.status != UserStatus::Active {
-                return Err(AppError::validation("leadOfficerId", "Lead officer must be an active user"));
+                return Err(AppError::validation(
+                    "leadOfficerId",
+                    "Lead officer must be an active user",
+                ));
             }
             id
         }
@@ -393,7 +423,8 @@ pub struct MemberDto {
     pub added_at: DateTime<Utc>,
 }
 
-const MEMBER_SELECT: &str = "select cm.user_id, u.full_name, u.email, u.role, cm.access, cm.added_by, cm.added_at \
+const MEMBER_SELECT: &str =
+    "select cm.user_id, u.full_name, u.email, u.role, cm.access, cm.added_by, cm.added_at \
      from case_members cm join users u on u.id = cm.user_id";
 
 pub async fn list_members(
@@ -426,7 +457,9 @@ pub async fn put_member(
 ) -> Result<Json<MemberDto>, AppError> {
     let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !state.policy.can_manage_members(user.role, info.effective) {
-        return Err(AppError::forbidden("You do not have permission to manage this case team"));
+        return Err(AppError::forbidden(
+            "You do not have permission to manage this case team",
+        ));
     }
     let target = repository::find_user_by_id(&state.pool, target_id)
         .await?
@@ -450,7 +483,11 @@ pub async fn put_member(
     .bind(user.id)
     .execute(&state.pool)
     .await?;
-    let action = if existing.is_some() { "MEMBER_UPDATED" } else { "MEMBER_ADDED" };
+    let action = if existing.is_some() {
+        "MEMBER_UPDATED"
+    } else {
+        "MEMBER_ADDED"
+    };
     state
         .audit
         .log(
@@ -479,10 +516,14 @@ pub async fn delete_member(
 ) -> Result<StatusCode, AppError> {
     let info = load_case_for_user(&state, &user, &ClientIp(ip.clone()), case_id).await?;
     if !state.policy.can_manage_members(user.role, info.effective) {
-        return Err(AppError::forbidden("You do not have permission to manage this case team"));
+        return Err(AppError::forbidden(
+            "You do not have permission to manage this case team",
+        ));
     }
     if target_id == info.case.lead_officer_id {
-        return Err(AppError::conflict("The lead officer cannot be removed from the case team"));
+        return Err(AppError::conflict(
+            "The lead officer cannot be removed from the case team",
+        ));
     }
     let result = sqlx::query("delete from case_members where case_id = $1 and user_id = $2")
         .bind(case_id)
@@ -529,15 +570,4 @@ pub async fn case_documents(
     let (page, size) = page_q.page_and_size()?;
     let (content, total) = query_case_documents(&state, &user, &info, page, size).await?;
     Ok(Json(Page::new(content, page, size, total)))
-}
-
-#[allow(dead_code)]
-fn _member_type_hint(_: CaseMember, _: Option<CaseAccessLevelHint>) {}
-
-#[allow(dead_code)]
-struct CaseAccessLevelHint;
-
-#[allow(dead_code)]
-fn _resolve_hint() {
-    let _ = resolve_case_access;
 }

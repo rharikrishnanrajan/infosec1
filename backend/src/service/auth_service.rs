@@ -42,7 +42,7 @@ pub fn spawn_forgot_password(state: AppState, email: String, ip: Option<String>)
             }
         };
         match user.status {
-            UserStatus::Disabled => return,
+            UserStatus::Disabled => {}
             UserStatus::Active => {
                 let ttl = Duration::minutes(state.config.reset_token_minutes);
                 let token = match issue_token(&state.pool, user.id, ttl).await {
@@ -194,11 +194,7 @@ pub async fn reset_password(
     }
     let password_hash = hash_password(new_password)?;
     let was_invited = user.status == UserStatus::Invited;
-    let new_status = if was_invited {
-        UserStatus::Active
-    } else {
-        UserStatus::Active
-    };
+    let new_status = UserStatus::Active;
     sqlx::query(
         "update users set password_hash = $1, status = $2, failed_login_count = 0, locked_until = null where id = $3",
     )
@@ -211,10 +207,12 @@ pub async fn reset_password(
         .bind(token_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("update password_reset_tokens set used_at = now() where user_id = $1 and used_at is null")
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "update password_reset_tokens set used_at = now() where user_id = $1 and used_at is null",
+    )
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     if was_invited {

@@ -68,7 +68,9 @@ where
 pub fn bearer_token(req: &Request) -> Option<String> {
     let value = req.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
     let trimmed = value.trim();
-    let rest = trimmed.strip_prefix("Bearer ").or_else(|| trimmed.strip_prefix("bearer "))?;
+    let rest = trimmed
+        .strip_prefix("Bearer ")
+        .or_else(|| trimmed.strip_prefix("bearer "))?;
     let token = rest.trim();
     if token.is_empty() {
         None
@@ -77,9 +79,8 @@ pub fn bearer_token(req: &Request) -> Option<String> {
     }
 }
 
-pub async fn authenticate_request(state: &AppState, req: &Request) -> Result<AuthUser, AppError> {
-    let token = bearer_token(req).ok_or_else(|| AppError::unauthorized("Authentication required"))?;
-    let claims = crate::security::decode_token(&state.config.jwt_secret, &token)?;
+pub async fn authenticate_token(state: &AppState, token: &str) -> Result<AuthUser, AppError> {
+    let claims = crate::security::decode_token(&state.config.jwt_secret, token)?;
     let user = repository::find_user_by_id(&state.pool, claims.sub)
         .await?
         .ok_or_else(|| AppError::unauthorized("Invalid or expired token"))?;
@@ -89,6 +90,10 @@ pub async fn authenticate_request(state: &AppState, req: &Request) -> Result<Aut
     Ok(AuthUser::from(user))
 }
 
+fn request_token(req: &Request) -> Result<String, AppError> {
+    bearer_token(req).ok_or_else(|| AppError::unauthorized("Authentication required"))
+}
+
 /// Middleware: authenticates the bearer token, loads the user from the database (role is
 /// taken from the database, not trusted from the token), and inserts `AuthUser`.
 pub async fn require_auth(
@@ -96,7 +101,8 @@ pub async fn require_auth(
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let user = authenticate_request(&state, &req).await?;
+    let token = request_token(&req)?;
+    let user = authenticate_token(&state, &token).await?;
     req.extensions_mut().insert(user);
     Ok(next.run(req).await)
 }
@@ -107,7 +113,8 @@ pub async fn require_auth_legal(
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let user = authenticate_request(&state, &req).await?;
+    let token = request_token(&req)?;
+    let user = authenticate_token(&state, &token).await?;
     let accepted = state
         .audit
         .latest_legal_acceptance(
@@ -127,22 +134,6 @@ pub async fn require_auth_legal(
     Ok(next.run(req).await)
 }
 
-pub async fn require_admin_extension(
-    State(_state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Result<Response, AppError> {
-    let user = req
-        .extensions()
-        .get::<AuthUser>()
-        .cloned()
-        .ok_or_else(|| AppError::unauthorized("Authentication required"))?;
-    if user.role != UserRole::Admin {
-        return Err(AppError::forbidden("Administrator access required"));
-    }
-    Ok(next.run(req).await)
-}
-
 /// Middleware for operational/admin-only surfaces (metrics, Swagger): requires a valid
 /// token, the current legal acceptance and the ADMIN role.
 pub async fn require_auth_legal_admin(
@@ -150,7 +141,8 @@ pub async fn require_auth_legal_admin(
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let user = authenticate_request(&state, &req).await?;
+    let token = request_token(&req)?;
+    let user = authenticate_token(&state, &token).await?;
     if user.role != UserRole::Admin {
         return Err(AppError::forbidden("Administrator access required"));
     }

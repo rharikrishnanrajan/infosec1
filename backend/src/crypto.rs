@@ -35,7 +35,10 @@ impl EnvKeyProvider {
             .into_iter()
             .map(|(k, v)| (k.to_ascii_lowercase(), v))
             .collect();
-        Self { active_key_id, keys }
+        Self {
+            active_key_id,
+            keys,
+        }
     }
 }
 
@@ -168,7 +171,7 @@ pub fn encrypt_stream<R: Read, W: Write>(
     writer.write_all(&header_bytes)?;
 
     let header_hash = Sha256::digest(&header_bytes);
-    let cipher = Aes256Gcm::new_from_slice(&*kek).map_err(|_| CryptoError::InvalidHeader)?;
+    let cipher = Aes256Gcm::new_from_slice(&*dek).map_err(|_| CryptoError::InvalidHeader)?;
 
     let mut carry: Option<u8> = None;
     let mut index: u32 = 0;
@@ -207,7 +210,15 @@ pub fn encrypt_stream<R: Read, W: Write>(
         if !last {
             carry = Some(probe[0]);
         }
-        encrypt_chunk(&cipher, &np, &header_hash, index, last, &buf[..filled], writer)?;
+        encrypt_chunk(
+            &cipher,
+            &np,
+            &header_hash,
+            index,
+            last,
+            &buf[..filled],
+            writer,
+        )?;
         if last {
             break;
         }
@@ -256,7 +267,11 @@ fn encrypt_chunk<W: Write>(
     Ok(())
 }
 
-fn read_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8], already: usize) -> Result<usize, CryptoError> {
+fn read_exact_or_eof<R: Read>(
+    reader: &mut R,
+    buf: &mut [u8],
+    already: usize,
+) -> Result<usize, CryptoError> {
     let mut filled = already;
     while filled < buf.len() {
         match reader.read(&mut buf[filled..]) {
@@ -400,7 +415,10 @@ impl<R: Read> IveDecryptReader<R> {
                 },
             )
             .map_err(|_| CryptoError::DecryptionFailed)?;
-        self.index = self.index.checked_add(1).ok_or(CryptoError::InvalidHeader)?;
+        self.index = self
+            .index
+            .checked_add(1)
+            .ok_or(CryptoError::InvalidHeader)?;
         if last {
             self.finished = true;
         }
@@ -419,7 +437,9 @@ impl<R: Read> Read for IveDecryptReader<R> {
             if self.plaintext_pos < self.plaintext.len() {
                 let available = self.plaintext.len() - self.plaintext_pos;
                 let take = available.min(buf.len());
-                buf[..take].copy_from_slice(&self.plaintext[self.plaintext_pos..self.plaintext_pos + take]);
+                buf[..take].copy_from_slice(
+                    &self.plaintext[self.plaintext_pos..self.plaintext_pos + take],
+                );
                 self.plaintext_pos += take;
                 return Ok(take);
             }
@@ -490,7 +510,15 @@ mod tests {
     fn round_trip_sizes() {
         let keys = provider("k1", &[("k1", 1)]);
         let path = "case/doc/v1.ive";
-        for size in [0usize, 1, 1024, CHUNK_SIZE - 1, CHUNK_SIZE, CHUNK_SIZE + 1, 10 * 1024 * 1024] {
+        for size in [
+            0usize,
+            1,
+            1024,
+            CHUNK_SIZE - 1,
+            CHUNK_SIZE,
+            CHUNK_SIZE + 1,
+            10 * 1024 * 1024,
+        ] {
             let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
             let enc = encrypt(&data, path, &keys);
             assert!(enc.starts_with(b"IVE1"));
@@ -572,9 +600,15 @@ mod tests {
     fn wrong_key_and_unknown_key_fail() {
         let enc = encrypt(b"data", "p", &provider("k1", &[("k1", 1)]));
         let wrong = provider("k1", &[("k1", 2)]);
-        assert!(matches!(decrypt(&enc, "p", &wrong), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            decrypt(&enc, "p", &wrong),
+            Err(CryptoError::DecryptionFailed)
+        ));
         let unknown = provider("k2", &[("k2", 3)]);
-        assert!(matches!(decrypt(&enc, "p", &unknown), Err(CryptoError::UnknownKey)));
+        assert!(matches!(
+            decrypt(&enc, "p", &unknown),
+            Err(CryptoError::UnknownKey)
+        ));
     }
 
     #[test]
@@ -586,6 +620,9 @@ mod tests {
         let new_enc = encrypt(b"new file", "p", &rotated);
         // New files use k2; a provider without k2 cannot read them.
         let only_old = provider("k1", &[("k1", 1)]);
-        assert!(matches!(decrypt(&new_enc, "p", &only_old), Err(CryptoError::UnknownKey)));
+        assert!(matches!(
+            decrypt(&new_enc, "p", &only_old),
+            Err(CryptoError::UnknownKey)
+        ));
     }
 }

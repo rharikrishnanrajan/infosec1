@@ -22,7 +22,9 @@ where
                 if status == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
                     Err(AppError::PayloadTooLarge)
                 } else {
-                    Err(AppError::bad_request("Invalid or missing JSON request body"))
+                    Err(AppError::bad_request(
+                        "Invalid or missing JSON request body",
+                    ))
                 }
             }
         }

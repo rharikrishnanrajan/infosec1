@@ -39,8 +39,9 @@ fn run_healthcheck() -> i32 {
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-    let request =
-        format!("GET /actuator/health HTTP/1.1\r\nHost: {HEALTHCHECK_ADDR}\r\nConnection: close\r\n\r\n");
+    let request = format!(
+        "GET /actuator/health HTTP/1.1\r\nHost: {HEALTHCHECK_ADDR}\r\nConnection: close\r\n\r\n"
+    );
     if stream.write_all(request.as_bytes()).is_err() {
         return 1;
     }
@@ -66,7 +67,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             sig.recv().await;
         }
     };

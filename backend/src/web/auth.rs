@@ -49,10 +49,12 @@ pub struct UserDto {
 
 pub async fn user_dto(state: &AppState, user: &User) -> Result<UserDto, sqlx::Error> {
     let department: Option<String> = match user.department_id {
-        Some(id) => sqlx::query_scalar("select name from departments where id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?,
+        Some(id) => {
+            sqlx::query_scalar("select name from departments where id = $1")
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await?
+        }
         None => None,
     };
     Ok(UserDto {
@@ -79,6 +81,17 @@ pub struct LoginResponse {
     pub expires_at: DateTime<Utc>,
     pub user: UserDto,
     pub legal_accepted: bool,
+}
+
+/// Computes the failed-login state after a wrong password. The fifth consecutive failure
+/// locks the account for 15 minutes and resets the counter so a fresh window starts later.
+fn failed_login_transition(failed_count: i32, now: DateTime<Utc>) -> (i32, Option<DateTime<Utc>>) {
+    let new_count = failed_count.saturating_add(1);
+    if new_count >= 5 {
+        (0, Some(now + Duration::minutes(15)))
+    } else {
+        (new_count, None)
+    }
 }
 
 pub async fn login(
@@ -148,11 +161,8 @@ pub async fn login(
     };
     if !password_ok {
         let new_count = user.failed_login_count.saturating_add(1);
-        let (count_to_store, locked_until) = if new_count >= 5 {
-            (0, Some(Utc::now() + Duration::minutes(15)))
-        } else {
-            (new_count, None)
-        };
+        let (count_to_store, locked_until) =
+            failed_login_transition(user.failed_login_count, Utc::now());
         sqlx::query(
             "update users set failed_login_count = $1, locked_until = coalesce($2, locked_until) where id = $3",
         )
@@ -256,10 +266,7 @@ pub async fn login(
     }))
 }
 
-pub async fn me(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> Result<Json<UserDto>, AppError> {
+pub async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<UserDto>, AppError> {
     let db_user = repository::find_user_by_id(&state.pool, user.id)
         .await?
         .ok_or_else(|| AppError::not_found("User not found"))?;
@@ -537,4 +544,40 @@ pub async fn update_signing_key(
         .await?
         .ok_or_else(|| AppError::not_found("User not found"))?;
     Ok(Json(user_dto(&state, &db_user).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_request_requires_identifier_and_password() {
+        let empty = LoginRequest {
+            identifier: String::new(),
+            password: String::new(),
+        };
+        let err = empty.validate().unwrap_err();
+        assert!(err.field_errors().contains_key("identifier"));
+        assert!(err.field_errors().contains_key("password"));
+
+        let valid = LoginRequest {
+            identifier: "officer@example.com".into(),
+            password: "correct horse battery staple".into(),
+        };
+        assert!(valid.validate().is_ok());
+    }
+
+    #[test]
+    fn fifth_failed_login_locks_for_fifteen_minutes() {
+        let now = Utc::now();
+        let (count, locked) = failed_login_transition(0, now);
+        assert_eq!(count, 1);
+        assert!(locked.is_none());
+        let (count, locked) = failed_login_transition(3, now);
+        assert_eq!(count, 4);
+        assert!(locked.is_none());
+        let (count, locked) = failed_login_transition(4, now);
+        assert_eq!(count, 0);
+        assert_eq!(locked, Some(now + Duration::minutes(15)));
+    }
 }

@@ -32,8 +32,9 @@ const COMMON_PASSWORDS: &[&str] = &[
 ];
 
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
-    bcrypt::hash("infosec-dummy-password-for-timing", BCRYPT_COST)
-        .unwrap_or_else(|_| "$2b$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinva".to_string())
+    bcrypt::hash("infosec-dummy-password-for-timing", BCRYPT_COST).unwrap_or_else(|_| {
+        "$2b$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinva".to_string()
+    })
 });
 
 pub fn hash_password(password: &str) -> Result<String, AppError> {
@@ -140,7 +141,7 @@ mod tests {
     #[test]
     fn tokens_are_random_and_hashed() {
         let (raw1, hash1) = generate_reset_token();
-        let (raw2, hash2) = generate_reset_token();
+        let (raw2, _hash2) = generate_reset_token();
         assert_ne!(raw1, raw2);
         assert_eq!(hash1, hash_token(&raw1));
         assert_ne!(hash1, raw1);

@@ -37,7 +37,9 @@ pub struct AuditEntryDto {
 
 const AUDIT_SELECT: &str = "select a.id, a.occurred_at, a.user_id, u.full_name as user_name, \
     a.user_email, a.action, a.entity_type, a.entity_id, a.case_id, c.case_number, \
-    case when a.details ? 'documentId' then (a.details->>'documentId')::uuid \
+    case when a.details ? 'documentId' \
+              and (a.details->>'documentId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+         then (a.details->>'documentId')::uuid \
          when a.entity_type in ('DOCUMENT','DOCUMENT_VERSION') then a.entity_id \
          else null end as document_id, \
     a.details, host(a.ip_address) as ip_address, a.prev_hash, a.row_hash \
@@ -261,10 +263,7 @@ pub async fn audit_csv(
             .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) })
     });
     let mut response = Response::new(Body::from_stream(body_stream));
-    let filename = format!(
-        "infosec-audit-{}.csv",
-        Utc::now().format("%Y%m%d-%H%M%S")
-    );
+    let filename = format!("infosec-audit-{}.csv", Utc::now().format("%Y%m%d-%H%M%S"));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

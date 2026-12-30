@@ -9,7 +9,7 @@ use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -204,26 +204,20 @@ pub struct NewVersionInput {
     pub uploaded_by: Uuid,
 }
 
-/// Inserts the next version and makes it current; a new version resets approval_status.
+/// Inserts the next version and makes it current inside an existing transaction. The caller
+/// must already hold a `FOR UPDATE` lock on the parent `documents` row so that version
+/// numbers and storage paths cannot collide between concurrent uploads. A new version resets
+/// approval_status.
 pub async fn insert_new_version(
-    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     input: NewVersionInput,
     prepared: &PreparedFile,
 ) -> Result<(), AppError> {
-    let mut tx = state.pool.begin().await?;
-    // Serialize version creation for this document.
-    let locked = sqlx::query("select id from documents where id = $1 for update")
-        .bind(input.document_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if locked.is_none() {
-        return Err(AppError::not_found("Document not found"));
-    }
     let existing: i32 = sqlx::query_scalar(
         "select coalesce(max(version_no), 0) from document_versions where document_id = $1",
     )
     .bind(input.document_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if existing + 1 != input.version_no {
         return Err(AppError::conflict(
@@ -243,7 +237,7 @@ pub async fn insert_new_version(
     .bind(prepared.size_bytes)
     .bind(&prepared.sha256)
     .bind(input.uploaded_by)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "update documents set current_version_id = $1, approval_status = 'NOT_REQUESTED', extracted_text = $2 where id = $3",
@@ -251,15 +245,21 @@ pub async fn insert_new_version(
     .bind(input.version_id)
     .bind(&prepared.extracted_text)
     .bind(input.document_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 
-pub async fn fetch_encrypted_temp(state: &AppState, storage_path: &str) -> Result<NamedTempFile, AppError> {
+pub async fn fetch_encrypted_temp(
+    state: &AppState,
+    storage_path: &str,
+) -> Result<NamedTempFile, AppError> {
     let temp = temp_file("infosec-download-enc-")?;
-    match state.storage.download_to_file(storage_path, temp.path()).await {
+    match state
+        .storage
+        .download_to_file(storage_path, temp.path())
+        .await
+    {
         Ok(()) => Ok(temp),
         Err(crate::storage::StorageError::NotFound) => {
             tracing::error!("stored object missing for version");
@@ -304,11 +304,11 @@ pub fn verify_encrypted_file(
     keys: &dyn KeyProvider,
 ) -> VerifyResult {
     let checked_at = Utc::now();
-    let ok = (|| -> Result<Option<String>, crypto::CryptoError> {
+    let ok = (|| -> Result<String, crypto::CryptoError> {
         let mut reader = File::open(encrypted)?;
         let mut sink = HashSink(Sha256::new());
         crypto::decrypt_stream(&mut reader, &mut sink, storage_path, keys)?;
-        Ok(Some(hex::encode(sink.0.finalize())))
+        Ok(hex::encode(sink.0.finalize()))
     })();
     match ok {
         Ok(actual) => {
@@ -349,27 +349,6 @@ pub fn decrypt_to_plaintext_temp(
         })?;
     }
     Ok(out)
-}
-
-/// Reads a stream of plaintext bytes from an encrypted file for HTTP streaming.
-pub fn decrypt_reader_from_path(
-    encrypted: NamedTempFile,
-    storage_path: String,
-    keys: std::sync::Arc<dyn KeyProvider>,
-) -> Result<crypto::IveDecryptReader<File>, AppError> {
-    let file = File::open(encrypted.path())?;
-    crypto::decrypt_reader(file, &storage_path, &*keys).map_err(|e| {
-        tracing::error!(error = %e, "decryption header validation failed");
-        AppError::bad_request("Decryption failed")
-    })
-}
-
-/// Reads up to 64 KiB at a time; helper for streaming loops.
-pub fn read_chunk<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = reader.read(&mut buf)?;
-    buf.truncate(n);
-    Ok(buf)
 }
 
 #[cfg(test)]

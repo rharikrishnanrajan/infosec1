@@ -37,9 +37,10 @@ pub async fn resolve_case_access(
 ) -> Result<CaseAccessInfo, AppError> {
     let membership = repository::find_membership(&state.pool, case.id, user.id).await?;
     let is_lead = case.lead_officer_id == user.id;
-    let effective = state
-        .policy
-        .effective_case_access(user.role, user.id, case.lead_officer_id, membership);
+    let effective =
+        state
+            .policy
+            .effective_case_access(user.role, user.id, case.lead_officer_id, membership);
     Ok(CaseAccessInfo {
         case,
         membership,
@@ -63,12 +64,14 @@ pub async fn load_case_for_user(
     if info.effective.is_none() {
         state
             .audit
-            .log(NewAudit::action("ACCESS_DENIED")
-                .user(user.id, &user.email)
-                .entity("CASE", case_id)
-                .case(Some(case_id))
-                .details(json!({"resource": "CASE", "reason": "not a member"}))
-                .ip(ip.0.clone()))
+            .log(
+                NewAudit::action("ACCESS_DENIED")
+                    .user(user.id, &user.email)
+                    .entity("CASE", case_id)
+                    .case(Some(case_id))
+                    .details(json!({"resource": "CASE", "reason": "not a member"}))
+                    .ip(ip.0.clone()),
+            )
             .await?;
         return Err(AppError::forbidden("You do not have access to this case"));
     }
@@ -136,8 +139,7 @@ pub async fn resolve_document_context(
     let can_share = can_view && state.policy.can_share_document(user.role, case_access);
     let can_request_approval =
         can_view && state.policy.can_request_approval(user.role, case_access);
-    let can_manage_hold =
-        can_view && state.policy.can_manage_legal_hold(user.role, case_access);
+    let can_manage_hold = can_view && state.policy.can_manage_legal_hold(user.role, case_access);
     let can_approve = state.policy.can_approve(user.role);
     Ok(DocumentContext {
         doc,
@@ -181,7 +183,9 @@ pub async fn load_document_for_user(
                 .details(json!({"resource": "DOCUMENT", "reason": "classification or access denied"}))
                 .ip(ip.0.clone()))
             .await?;
-        return Err(AppError::forbidden("You do not have access to this document"));
+        return Err(AppError::forbidden(
+            "You do not have access to this document",
+        ));
     }
     Ok(ctx)
 }

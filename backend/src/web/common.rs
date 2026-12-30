@@ -28,10 +28,16 @@ impl PageQuery {
     pub fn size(&self) -> Result<i64, AppError> {
         let size = self.size.unwrap_or(DEFAULT_PAGE_SIZE);
         if size < 1 {
-            return Err(AppError::validation("size", "size must be between 1 and 100"));
+            return Err(AppError::validation(
+                "size",
+                "size must be between 1 and 100",
+            ));
         }
         if size > MAX_PAGE_SIZE {
-            return Err(AppError::validation("size", "size must be between 1 and 100"));
+            return Err(AppError::validation(
+                "size",
+                "size must be between 1 and 100",
+            ));
         }
         Ok(size)
     }
@@ -69,7 +75,12 @@ pub fn parse_sort(
     let direction = match dir.as_str() {
         "asc" => "asc",
         "desc" => "desc",
-        _ => return Err(AppError::validation("sort", "sort direction must be asc or desc")),
+        _ => {
+            return Err(AppError::validation(
+                "sort",
+                "sort direction must be asc or desc",
+            ))
+        }
     };
     Ok(format!("{column} {direction}"))
 }
@@ -111,7 +122,11 @@ pub fn total_pages(total: i64, size: i64) -> i64 {
 
 /// Parses an ISO-8601 timestamp or a `YYYY-MM-DD` date used by filters. Date-only values
 /// span the whole UTC day (start of day for `from`, end of day for `to`).
-pub fn parse_date_bound(raw: &str, field: &str, end_of_day: bool) -> Result<DateTime<Utc>, AppError> {
+pub fn parse_date_bound(
+    raw: &str,
+    field: &str,
+    end_of_day: bool,
+) -> Result<DateTime<Utc>, AppError> {
     let value = raw.trim();
     if value.is_empty() {
         return Err(AppError::validation(field, "Invalid date"));
@@ -134,10 +149,9 @@ pub fn parse_date_bound(raw: &str, field: &str, end_of_day: bool) -> Result<Date
     ))
 }
 
-pub fn parse_date_range(
-    from: Option<&str>,
-    to: Option<&str>,
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), AppError> {
+pub type DateRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+pub fn parse_date_range(from: Option<&str>, to: Option<&str>) -> Result<DateRange, AppError> {
     let from = from
         .filter(|s| !s.trim().is_empty())
         .map(|s| parse_date_bound(s, "from", false))
@@ -148,7 +162,10 @@ pub fn parse_date_range(
         .transpose()?;
     if let (Some(f), Some(t)) = (from, to) {
         if f > t {
-            return Err(AppError::validation("from", "The start date must be before the end date"));
+            return Err(AppError::validation(
+                "from",
+                "The start date must be before the end date",
+            ));
         }
     }
     Ok((from, to))
@@ -162,17 +179,31 @@ mod tests {
     fn page_query_validation() {
         let q = PageQuery::default();
         assert_eq!(q.page_and_size().unwrap(), (0, 20));
-        let q = PageQuery { page: Some(-1), size: None, sort: None };
+        let q = PageQuery {
+            page: Some(-1),
+            size: None,
+            sort: None,
+        };
         assert!(q.page_and_size().is_err());
-        let q = PageQuery { page: None, size: Some(101), sort: None };
+        let q = PageQuery {
+            page: None,
+            size: Some(101),
+            sort: None,
+        };
         assert!(q.page_and_size().is_err());
     }
 
     #[test]
     fn sort_whitelist() {
         let allowed = [("createdAt", "created_at"), ("title", "title")];
-        assert_eq!(parse_sort(None, &allowed, "created_at desc").unwrap(), "created_at desc");
-        assert_eq!(parse_sort(Some("title,desc"), &allowed, "x").unwrap(), "title desc");
+        assert_eq!(
+            parse_sort(None, &allowed, "created_at desc").unwrap(),
+            "created_at desc"
+        );
+        assert_eq!(
+            parse_sort(Some("title,desc"), &allowed, "x").unwrap(),
+            "title desc"
+        );
         assert!(parse_sort(Some("title;drop table users"), &allowed, "x").is_err());
         assert!(parse_sort(Some("unknown,asc"), &allowed, "x").is_err());
         assert!(parse_sort(Some("title,up"), &allowed, "x").is_err());

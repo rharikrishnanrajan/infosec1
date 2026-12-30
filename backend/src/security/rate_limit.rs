@@ -67,7 +67,7 @@ mod tests {
             assert!(limiter.check("k", 3, window).is_ok());
         }
         let retry = limiter.check("k", 3, window).unwrap_err();
-        assert!(retry >= 1 && retry <= 60);
+        assert!((1..=60).contains(&retry));
     }
 
     #[test]
@@ -85,7 +85,11 @@ mod tests {
         let now = Instant::now();
         let window = Duration::from_secs(10);
         assert!(limiter.check_at("k", 1, window, now).is_ok());
-        assert!(limiter.check_at("k", 1, window, now + Duration::from_secs(5)).is_err());
-        assert!(limiter.check_at("k", 1, window, now + Duration::from_secs(11)).is_ok());
+        assert!(limiter
+            .check_at("k", 1, window, now + Duration::from_secs(5))
+            .is_err());
+        assert!(limiter
+            .check_at("k", 1, window, now + Duration::from_secs(11))
+            .is_ok());
     }
 }

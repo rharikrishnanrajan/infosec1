@@ -17,15 +17,15 @@ pub mod users;
 use crate::config::{Config, MAX_BODY_BYTES};
 use crate::error::{normalize_error_response, AppError};
 use crate::security::auth::{require_auth, require_auth_legal, require_auth_legal_admin, ClientIp};
-use axum::extract::ConnectInfo;
-use std::net::{IpAddr, SocketAddr};
 use crate::state::AppState;
+use axum::extract::ConnectInfo;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::Instrument;
@@ -192,21 +192,18 @@ async fn fallback_not_found() -> AppError {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let public = Router::new()
+    let public: Router<AppState> = Router::new()
         .route("/auth/login", post(auth::login))
         .route("/auth/forgot-password", post(auth::forgot_password))
         .route("/auth/reset-password", post(auth::reset_password));
 
-    let auth_only = Router::new()
+    let auth_only: Router<AppState> = Router::new()
         .route("/auth/me", get(auth::me))
         .route("/legal/status", get(auth::legal_status))
         .route("/legal/accept", post(auth::legal_accept))
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_auth,
-        ));
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    let protected = Router::new()
+    let protected: Router<AppState> = Router::new()
         // Profile
         .route("/users/me", put(auth::update_me))
         .route("/users/me/password", put(auth::change_password))
@@ -238,7 +235,10 @@ pub fn build_router(state: AppState) -> Router {
             "/documents/{id}",
             get(documents::get_document).patch(documents::update_document),
         )
-        .route("/documents/{id}/versions", post(documents::upload_version).get(documents::list_versions))
+        .route(
+            "/documents/{id}/versions",
+            post(documents::upload_version).get(documents::list_versions),
+        )
         .route(
             "/documents/{id}/versions/{version_id}/download",
             get(documents::download_version),
@@ -279,10 +279,7 @@ pub fn build_router(state: AppState) -> Router {
             post(approvals::request_approval),
         )
         .route("/approvals/pending", get(approvals::list_approvals))
-        .route(
-            "/approvals/{id}/approve",
-            post(approvals::approve_approval),
-        )
+        .route("/approvals/{id}/approve", post(approvals::approve_approval))
         .route("/approvals/{id}/reject", post(approvals::reject_approval))
         // Legal hold and retention
         .route(
@@ -324,11 +321,11 @@ pub fn build_router(state: AppState) -> Router {
         .merge(auth_only)
         .merge(protected);
 
-    let actuator_public = Router::new()
+    let actuator_public: Router<AppState> = Router::new()
         .route("/actuator/health", get(actuator::health))
         .route("/actuator/health/liveness", get(actuator::liveness))
         .route("/actuator/health/readiness", get(actuator::readiness));
-    let actuator_admin = Router::new()
+    let actuator_admin: Router<AppState> = Router::new()
         .route("/actuator/prometheus", get(actuator::prometheus))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -363,9 +360,4 @@ pub fn build_router(state: AppState) -> Router {
         .layer(middleware::from_fn(metrics_middleware))
         .layer(build_cors(&state.config))
         .with_state(state)
-}
-
-#[allow(dead_code)]
-fn _response_hint(r: Response) -> Response {
-    r.into_response()
 }

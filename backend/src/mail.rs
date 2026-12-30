@@ -49,25 +49,42 @@ pub struct EmailContent {
 /// the domain, no whitespace/control characters, bounded length.
 pub fn is_valid_email(email: &str) -> bool {
     let email = email.trim();
-    if email.is_empty() || email.len() > 254 || email.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if email.is_empty()
+        || email.len() > 254
+        || email.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return false;
     }
     if email.contains(['<', '>', ',', ';', '"', '\\', '\r', '\n']) {
         return false;
     }
     let mut parts = email.split('@');
-    let Some(local) = parts.next() else { return false };
-    let Some(domain) = parts.next() else { return false };
+    let Some(local) = parts.next() else {
+        return false;
+    };
+    let Some(domain) = parts.next() else {
+        return false;
+    };
     if parts.next().is_some() || local.is_empty() || domain.is_empty() {
         return false;
     }
-    if !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
+    if !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
         return false;
     }
-    if !local.chars().all(|c| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c)) {
+    if !local
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c))
+    {
         return false;
     }
-    if !domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+    if !domain
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
         return false;
     }
     true
@@ -75,7 +92,11 @@ pub fn is_valid_email(email: &str) -> bool {
 
 /// Rejects CR/LF and other control characters in names/subjects/header values.
 pub fn validate_header_value(value: &str, max_len: usize) -> Result<String, MailError> {
-    if value.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) || value.len() > max_len {
+    if value
+        .chars()
+        .any(|c| c == '\r' || c == '\n' || c.is_control())
+        || value.len() > max_len
+    {
         return Err(MailError::InvalidAddress);
     }
     Ok(value.to_string())
@@ -120,7 +141,11 @@ fn html_shell(title: &str, body_html: &str, link: &str) -> String {
     )
 }
 
-pub fn password_reset_email(to_name: &str, reset_link: &str, expires_minutes: i64) -> Result<EmailContent, MailError> {
+pub fn password_reset_email(
+    to_name: &str,
+    reset_link: &str,
+    expires_minutes: i64,
+) -> Result<EmailContent, MailError> {
     let name = validate_header_value(to_name, 200)?;
     let link = validate_header_value(reset_link, 2048)?;
     let safe_name = escape_html(&name);
@@ -143,7 +168,11 @@ pub fn password_reset_email(to_name: &str, reset_link: &str, expires_minutes: i6
 <p style="margin:0;color:#55606B;font-size:13px;">If you did not request this, you can ignore this email; your password will not change.</p>"#
     );
     let html = html_shell(&subject, &body_html, &link);
-    Ok(EmailContent { subject, text, html })
+    Ok(EmailContent {
+        subject,
+        text,
+        html,
+    })
 }
 
 pub fn invitation_email(
@@ -216,7 +245,13 @@ impl MailService for LogMailService {
         invite_link: &str,
         expires_hours: i64,
     ) -> Result<(), MailError> {
-        let _ = invitation_email(to_name, invited_by_name, role_display, invite_link, expires_hours)?;
+        let _ = invitation_email(
+            to_name,
+            invited_by_name,
+            role_display,
+            invite_link,
+            expires_hours,
+        )?;
         tracing::warn!(
             mail_mode = "log",
             link = %invite_link,
@@ -273,7 +308,8 @@ impl SmtpMailService {
         }
         let name = validate_header_value(to_name, 200)?;
         let subject = validate_header_value(&content.subject, 200)?;
-        let to_address = Address::from_str(to_email.trim()).map_err(|_| MailError::InvalidAddress)?;
+        let to_address =
+            Address::from_str(to_email.trim()).map_err(|_| MailError::InvalidAddress)?;
         let to = Mailbox::new(
             if name.trim().is_empty() {
                 None
@@ -314,7 +350,10 @@ impl SmtpMailService {
 
 fn parse_mailbox(raw: &str) -> Result<Mailbox, MailError> {
     let raw = raw.trim();
-    if raw.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
+    if raw
+        .chars()
+        .any(|c| c == '\r' || c == '\n' || c.is_control())
+    {
         return Err(MailError::InvalidAddress);
     }
     // Support "Display Name <address>" and plain "address".
@@ -397,9 +436,15 @@ mod tests {
         assert!(content.text.contains("token=abc"));
         assert!(!content.html.contains("<script>"));
         assert!(content.html.contains("&lt;script&gt;"));
-        assert!(content.html.contains("https://app.example/reset-password?token=abc"));
-        assert!(content.html.contains("This is an automated message. Do not reply."));
-        assert!(content.text.contains("This is an automated message. Do not reply."));
+        assert!(content
+            .html
+            .contains("https://app.example/reset-password?token=abc"));
+        assert!(content
+            .html
+            .contains("This is an automated message. Do not reply."));
+        assert!(content
+            .text
+            .contains("This is an automated message. Do not reply."));
     }
 
     #[test]
@@ -422,7 +467,14 @@ mod tests {
     #[test]
     fn crlf_injection_is_rejected() {
         assert!(password_reset_email("Bob\r\nBcc: evil@example.com", "https://x/y", 30).is_err());
-        assert!(invitation_email("Bob", "Admin\nCc: evil@example.com", "Prosecutor", "https://x/y", 72).is_err());
+        assert!(invitation_email(
+            "Bob",
+            "Admin\nCc: evil@example.com",
+            "Prosecutor",
+            "https://x/y",
+            72
+        )
+        .is_err());
         assert!(password_reset_email("Bob", "https://x/y\r\nX-Evil: 1", 30).is_err());
         assert!(!is_valid_email("a@b.com\r\nBcc: x@y.com"));
         assert!(!is_valid_email("bad email@example.com"));

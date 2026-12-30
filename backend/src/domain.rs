@@ -50,11 +50,17 @@ impl UserRole {
 
     pub fn description(self) -> &'static str {
         match self {
-            UserRole::Admin => "Manages users, departments, retention policies and can access every case.",
-            UserRole::InvestigatingOfficer => "Investigates cases assigned to them or where they are a member.",
+            UserRole::Admin => {
+                "Manages users, departments, retention policies and can access every case."
+            }
+            UserRole::InvestigatingOfficer => {
+                "Investigates cases assigned to them or where they are a member."
+            }
             UserRole::Prosecutor => "Reviews evidence and approves or rejects documents.",
             UserRole::CourtClerk => "Reviews court filings and approves or rejects documents.",
-            UserRole::ForensicAnalyst => "Uploads and analyses forensic records for assigned cases.",
+            UserRole::ForensicAnalyst => {
+                "Uploads and analyses forensic records for assigned cases."
+            }
             UserRole::Auditor => "Read-only access to cases, documents, audit log and reports.",
         }
     }
@@ -94,8 +100,13 @@ impl UserStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Type)]
-#[sqlx(type_name = "classification_level", rename_all = "SCREAMING_SNAKE_CASE")]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Type,
+)]
+#[sqlx(
+    type_name = "classification_level",
+    rename_all = "SCREAMING_SNAKE_CASE"
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ClassificationLevel {
     Public,

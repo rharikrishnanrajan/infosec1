@@ -1,7 +1,5 @@
 use crate::audit::NewAudit;
-use crate::domain::{
-    ClassificationLevel, DocumentType, LegalHold, RetentionPolicy, UserRole,
-};
+use crate::domain::{ClassificationLevel, DocumentType, LegalHold, RetentionPolicy, UserRole};
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};

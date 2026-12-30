@@ -1,7 +1,6 @@
 use crate::audit::NewAudit;
 use crate::crypto;
 use crate::domain::{ClassificationLevel, DocumentType, DocumentVersion};
-use RawSpool;
 use crate::error::AppError;
 use crate::repository;
 use crate::security::auth::{AuthUser, ClientIp};
@@ -10,8 +9,9 @@ use crate::service::access::{
     load_document_for_user, resolve_document_context, CaseAccessInfo, DocumentContext,
 };
 use crate::service::document_service::{
-    encrypt_spool, fetch_encrypted_temp, insert_new_document, insert_new_version, spool_multipart_field,
-    storage_path, validate_spool, verify_encrypted_file, NewDocumentInput, NewVersionInput,
+    encrypt_spool, fetch_encrypted_temp, insert_new_document, insert_new_version,
+    spool_multipart_field, storage_path, validate_spool, verify_encrypted_file, NewDocumentInput,
+    NewVersionInput, RawSpool,
 };
 use crate::state::AppState;
 use crate::web::extract::{ApiJson, ApiPath};
@@ -19,7 +19,7 @@ use axum::body::Body;
 use axum::extract::multipart::{Multipart, MultipartRejection};
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -285,7 +285,10 @@ fn validate_metadata(meta: &mut UploadMetadata) -> Result<(), AppError> {
             continue;
         }
         if t.len() > 50 || t.chars().any(|c| c.is_control()) {
-            return Err(AppError::validation("tags", "Each tag must be 1 to 50 characters"));
+            return Err(AppError::validation(
+                "tags",
+                "Each tag must be 1 to 50 characters",
+            ));
         }
         if !tags.contains(&t) {
             tags.push(t);
@@ -322,10 +325,9 @@ pub async fn upload_document(
                 if metadata.is_some() {
                     return Err(AppError::bad_request("Duplicate metadata part"));
                 }
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|_| AppError::bad_request("Metadata part is too large or malformed"))?;
+                let text = field.text().await.map_err(|_| {
+                    AppError::bad_request("Metadata part is too large or malformed")
+                })?;
                 if text.len() > 64 * 1024 {
                     return Err(AppError::bad_request("Metadata part is too large"));
                 }
@@ -342,8 +344,10 @@ pub async fn upload_document(
             _ => {}
         }
     }
-    let mut metadata = metadata.ok_or_else(|| AppError::validation("metadata", "Metadata part is required"))?;
-    let raw_spool = raw_spool.ok_or_else(|| AppError::validation("file", "File part is required"))?;
+    let mut metadata =
+        metadata.ok_or_else(|| AppError::validation("metadata", "Metadata part is required"))?;
+    let raw_spool =
+        raw_spool.ok_or_else(|| AppError::validation("file", "File part is required"))?;
     validate_metadata(&mut metadata)?;
 
     let case = repository::find_case(&state.pool, metadata.case_id)
@@ -353,12 +357,14 @@ pub async fn upload_document(
     if case_info.effective.is_none() {
         state
             .audit
-            .log(NewAudit::action("ACCESS_DENIED")
-                .user(user.id, &user.email)
-                .entity("CASE", metadata.case_id)
-                .case(Some(metadata.case_id))
-                .details(json!({"resource": "CASE", "reason": "upload to inaccessible case"}))
-                .ip(ip.0.clone()))
+            .log(
+                NewAudit::action("ACCESS_DENIED")
+                    .user(user.id, &user.email)
+                    .entity("CASE", metadata.case_id)
+                    .case(Some(metadata.case_id))
+                    .details(json!({"resource": "CASE", "reason": "upload to inaccessible case"}))
+                    .ip(ip.0.clone()),
+            )
             .await?;
         return Err(AppError::forbidden("You do not have access to this case"));
     }
@@ -366,6 +372,21 @@ pub async fn upload_document(
         .policy
         .can_create_document(user.role, case_info.effective, metadata.classification)
     {
+        state
+            .audit
+            .log(
+                NewAudit::action("ACCESS_DENIED")
+                    .user(user.id, &user.email)
+                    .entity("CASE", metadata.case_id)
+                    .case(Some(metadata.case_id))
+                    .details(json!({
+                        "resource": "CASE",
+                        "reason": "upload classification denied",
+                        "classification": metadata.classification.as_str()
+                    }))
+                    .ip(ip.0.clone()),
+            )
+            .await?;
         return Err(AppError::forbidden(
             "You do not have permission to upload a document with this classification",
         ));
@@ -375,15 +396,32 @@ pub async fn upload_document(
             .await?
             .is_none()
         {
-            return Err(AppError::validation("retentionPolicyId", "Retention policy not found"));
+            return Err(AppError::validation(
+                "retentionPolicyId",
+                "Retention policy not found",
+            ));
         }
     }
 
-    let validated = validate_spool(raw_spool, metadata.classification)?;
+    let classification = metadata.classification;
+    let validated = tokio::task::spawn_blocking(move || validate_spool(raw_spool, classification))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "file validation task failed");
+            AppError::Internal
+        })??;
     let document_id = Uuid::new_v4();
     let version_id = Uuid::new_v4();
     let path = storage_path(metadata.case_id, document_id, 1);
-    let prepared = encrypt_spool(validated, &path, &*state.keys)?;
+    let keys = state.keys.clone();
+    let encrypt_path = path.clone();
+    let prepared =
+        tokio::task::spawn_blocking(move || encrypt_spool(validated, &encrypt_path, &*keys))
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "file encryption task failed");
+                AppError::Internal
+            })??;
 
     if let Err(err) = state
         .storage
@@ -439,9 +477,12 @@ pub async fn upload_document(
 
     let doc = repository::find_document(&state.pool, document_id)
         .await?
-        .ok_or_else(|| AppError::Internal)?;
+        .ok_or(AppError::Internal)?;
     let ctx = resolve_document_context(&state, &user, doc).await?;
-    Ok((StatusCode::CREATED, Json(build_document_detail(&state, &ctx).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(build_document_detail(&state, &ctx).await?),
+    ))
 }
 
 pub async fn upload_version(
@@ -477,17 +518,43 @@ pub async fn upload_version(
             raw_spool = Some(spool_multipart_field(&mut field).await?);
         }
     }
-    let raw_spool = raw_spool.ok_or_else(|| AppError::validation("file", "File part is required"))?;
-    let validated = validate_spool(raw_spool, ctx.doc.classification)?;
+    let raw_spool =
+        raw_spool.ok_or_else(|| AppError::validation("file", "File part is required"))?;
+    let classification = ctx.doc.classification;
+    let validated = tokio::task::spawn_blocking(move || validate_spool(raw_spool, classification))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "file validation task failed");
+            AppError::Internal
+        })??;
+    // Serialize version numbers and storage paths across concurrent uploads (including
+    // multiple backend replicas) by locking the parent document row for the whole
+    // allocate-encrypt-upload-insert sequence.
+    let mut tx = state.pool.begin().await?;
+    let locked = sqlx::query("select id from documents where id = $1 for update")
+        .bind(document_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if locked.is_none() {
+        return Err(AppError::not_found("Document not found"));
+    }
     let next_version_no: i32 = sqlx::query_scalar(
         "select coalesce(max(version_no), 0) + 1 from document_versions where document_id = $1",
     )
     .bind(document_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
     let version_id = Uuid::new_v4();
     let path = storage_path(ctx.doc.case_id, document_id, next_version_no);
-    let prepared = encrypt_spool(validated, &path, &*state.keys)?;
+    let keys = state.keys.clone();
+    let encrypt_path = path.clone();
+    let prepared =
+        tokio::task::spawn_blocking(move || encrypt_spool(validated, &encrypt_path, &*keys))
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "file encryption task failed");
+                AppError::Internal
+            })??;
     if let Err(err) = state
         .storage
         .upload_file(&path, prepared.encrypted_temp.path())
@@ -496,8 +563,8 @@ pub async fn upload_version(
         tracing::error!(error = %err, "storage upload failed");
         return Err(AppError::Internal);
     }
-    let db_result = insert_new_version(
-        &state,
+    if let Err(err) = insert_new_version(
+        &mut tx,
         NewVersionInput {
             document_id,
             version_id,
@@ -507,12 +574,20 @@ pub async fn upload_version(
         },
         &prepared,
     )
-    .await;
-    if let Err(err) = db_result {
+    .await
+    {
+        // Clean up before the row lock is released on rollback, so no concurrent upload
+        // can claim this same object path while we are deleting it.
         if let Err(del_err) = state.storage.delete(&path).await {
             tracing::error!(error = %del_err, "failed to clean up uploaded object after database failure");
         }
         return Err(err);
+    }
+    if let Err(err) = tx.commit().await {
+        if let Err(del_err) = state.storage.delete(&path).await {
+            tracing::error!(error = %del_err, "failed to clean up uploaded object after commit failure");
+        }
+        return Err(err.into());
     }
     state
         .audit
@@ -533,7 +608,7 @@ pub async fn upload_version(
         .await?;
     let version = fetch_version_dto(&state, version_id, Some(version_id))
         .await?
-        .ok_or_else(|| AppError::Internal)?;
+        .ok_or(AppError::Internal)?;
     Ok((StatusCode::CREATED, Json(version)))
 }
 
@@ -565,7 +640,9 @@ pub async fn update_document(
 ) -> Result<Json<DocumentDetail>, AppError> {
     let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_edit {
-        return Err(AppError::forbidden("You do not have permission to edit this document"));
+        return Err(AppError::forbidden(
+            "You do not have permission to edit this document",
+        ));
     }
     let new_title = match req.title {
         Some(t) => {
@@ -591,7 +668,10 @@ pub async fn update_document(
                     continue;
                 }
                 if t.len() > 50 || t.chars().any(|c| c.is_control()) {
-                    return Err(AppError::validation("tags", "Each tag must be 1 to 50 characters"));
+                    return Err(AppError::validation(
+                        "tags",
+                        "Each tag must be 1 to 50 characters",
+                    ));
                 }
                 if !out.contains(&t) {
                     out.push(t);
@@ -621,6 +701,7 @@ pub async fn update_document(
                 .entity("DOCUMENT", document_id)
                 .case(Some(ctx.doc.case_id))
                 .details(json!({
+                    "documentId": document_id,
                     "title": new_title,
                     "docType": new_doc_type.as_str(),
                     "classification": new_classification.as_str()
@@ -683,7 +764,10 @@ pub fn content_disposition(file_name: &str) -> String {
             _ => encoded.push_str(&format!("%{:02X}", b)),
         }
     }
-    format!("attachment; filename=\"{}\"; filename*=UTF-8''{}", ascii, encoded)
+    format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii, encoded
+    )
 }
 
 pub async fn download_version(
@@ -698,8 +782,34 @@ pub async fn download_version(
         .ok_or_else(|| AppError::not_found("Document version not found"))?;
     let temp = fetch_encrypted_temp(&state, &version.storage_path).await?;
     let temp_path = temp.path().to_path_buf();
-    let keys = state.keys.clone();
-    let storage_path = version.storage_path.clone();
+    let file = match std::fs::File::open(&temp_path) {
+        Ok(f) => f,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to open encrypted file for download");
+            return Err(AppError::Internal);
+        }
+    };
+    // Parse and authenticate the IVE1 header (key id, wrapped DEK bound to the storage
+    // path, header hash) before committing to a 200 streaming response. Per-chunk tag
+    // failures are detected later while streaming and abort the body.
+    let reader = match crypto::decrypt_reader(file, &version.storage_path, &*state.keys) {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::error!(error = %err, "download decryption header validation failed");
+            state
+                .audit
+                .log_best_effort(
+                    NewAudit::action("DECRYPTION_FAILED")
+                        .actor(Some(user.id), Some(&user.email))
+                        .entity("DOCUMENT_VERSION", version_id)
+                        .case(Some(ctx.doc.case_id))
+                        .details(json!({"documentId": document_id, "versionId": version_id}))
+                        .ip(ip.clone()),
+                )
+                .await;
+            return Err(AppError::Internal);
+        }
+    };
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(4);
     let handle = tokio::runtime::Handle::current();
     let audit_state = state.clone();
@@ -710,39 +820,7 @@ pub async fn download_version(
     let version_sha = version.sha256.clone();
     std::thread::spawn(move || {
         let _keep_temp = temp;
-        let file = match std::fs::File::open(&temp_path) {
-            Ok(f) => f,
-            Err(_) => {
-                let _ = tx.blocking_send(Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "stored file unavailable",
-                )));
-                return;
-            }
-        };
-        let mut reader = match crypto::decrypt_reader(file, &storage_path, &*keys) {
-            Ok(r) => r,
-            Err(_) => {
-                let _ = tx.blocking_send(Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "decryption failed",
-                )));
-                handle.spawn(async move {
-                    audit_state
-                        .audit
-                        .log_best_effort(
-                            NewAudit::action("DECRYPTION_FAILED")
-                                .actor(Some(actor_id), Some(&actor_email))
-                                .entity("DOCUMENT_VERSION", version_id)
-                                .case(Some(case_id))
-                                .details(json!({"documentId": document_id, "versionId": version_id}))
-                                .ip(audit_ip),
-                        )
-                        .await;
-                });
-                return;
-            }
-        };
+        let mut reader = reader;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             match reader.read(&mut buf) {
@@ -768,7 +846,9 @@ pub async fn download_version(
                                     .actor(Some(actor_id), Some(&actor_email))
                                     .entity("DOCUMENT_VERSION", version_id)
                                     .case(Some(case_id))
-                                    .details(json!({"documentId": document_id, "versionId": version_id}))
+                                    .details(
+                                        json!({"documentId": document_id, "versionId": version_id}),
+                                    )
                                     .ip(audit_ip),
                             )
                             .await;
@@ -930,7 +1010,7 @@ pub async fn sign_version(
         .await?;
     let dto = fetch_version_dto(&state, version_id, ctx.doc.current_version_id)
         .await?
-        .ok_or_else(|| AppError::Internal)?;
+        .ok_or(AppError::Internal)?;
     Ok(Json(dto))
 }
 
@@ -1014,7 +1094,9 @@ pub async fn add_comment(
     req.validate()?;
     let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_comment {
-        return Err(AppError::forbidden("You do not have permission to comment on this document"));
+        return Err(AppError::forbidden(
+            "You do not have permission to comment on this document",
+        ));
     }
     let body = req.body.trim();
     if body.is_empty() || body.contains('\0') {
@@ -1060,14 +1142,19 @@ pub async fn document_retention_policy(
 ) -> Result<Json<DocumentDetail>, AppError> {
     let ctx = load_document_for_user(&state, &user, &ClientIp(ip.clone()), document_id).await?;
     if !ctx.can_edit {
-        return Err(AppError::forbidden("You do not have permission to change retention for this document"));
+        return Err(AppError::forbidden(
+            "You do not have permission to change retention for this document",
+        ));
     }
     if let Some(policy_id) = req.policy_id {
         if repository::find_retention_policy(&state.pool, policy_id)
             .await?
             .is_none()
         {
-            return Err(AppError::validation("policyId", "Retention policy not found"));
+            return Err(AppError::validation(
+                "policyId",
+                "Retention policy not found",
+            ));
         }
     }
     sqlx::query("update documents set retention_policy_id = $1 where id = $2")

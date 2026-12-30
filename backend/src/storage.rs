@@ -55,10 +55,7 @@ impl SupabaseStorage {
     }
 
     fn object_url(&self, path: &str) -> String {
-        let encoded: Vec<String> = path
-            .split('/')
-            .map(|segment| urlencode_segment(segment))
-            .collect();
+        let encoded: Vec<String> = path.split('/').map(urlencode_segment).collect();
         format!(
             "{}/storage/v1/object/{}/{}",
             self.base_url,
@@ -102,7 +99,10 @@ impl Storage for SupabaseStorage {
         let status = response.status();
         if !status.is_success() {
             tracing::error!(status = status.as_u16(), "storage upload failed");
-            return Err(StorageError::Http(format!("upload failed with status {}", status.as_u16())));
+            return Err(StorageError::Http(format!(
+                "upload failed with status {}",
+                status.as_u16()
+            )));
         }
         Ok(())
     }

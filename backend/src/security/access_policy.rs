@@ -183,7 +183,8 @@ impl AccessPolicy {
     ) -> bool {
         if classification == ClassificationLevel::Secret {
             // SECRET requires lead officer, ADMIN, AUDITOR (read-only) or EDIT membership.
-            let cleared = matches!(role, UserRole::Admin) || is_lead_officer
+            let cleared = matches!(role, UserRole::Admin)
+                || is_lead_officer
                 || matches!(case_access, Some(level) if level.at_least(AccessLevel::Edit));
             if !cleared {
                 return false;
@@ -265,11 +266,20 @@ mod tests {
         let lead = Uuid::new_v4();
         let p = AccessPolicy::new();
         for role in ROLES {
-            assert_eq!(p.can_see_all_cases(role), matches!(role, UserRole::Admin | UserRole::Auditor));
-            assert!(p.can_read_case(role, id, lead, None));
+            let sees_all = matches!(role, UserRole::Admin | UserRole::Auditor);
+            assert_eq!(p.can_see_all_cases(role), sees_all);
+            assert_eq!(p.can_read_case(role, id, lead, None), sees_all);
         }
-        assert_eq!(p.effective_case_access(UserRole::Admin, id, lead, None), Some(AccessLevel::Edit));
-        assert_eq!(p.effective_case_access(UserRole::Auditor, id, lead, Some(AccessLevel::Edit)), Some(AccessLevel::View));
+        // The lead officer always reads their own case regardless of role.
+        assert!(p.can_read_case(UserRole::InvestigatingOfficer, lead, lead, None));
+        assert_eq!(
+            p.effective_case_access(UserRole::Admin, id, lead, None),
+            Some(AccessLevel::Edit)
+        );
+        assert_eq!(
+            p.effective_case_access(UserRole::Auditor, id, lead, Some(AccessLevel::Edit)),
+            Some(AccessLevel::View)
+        );
         assert!(!p.can_upload_case(UserRole::Auditor, id, lead, Some(AccessLevel::Edit)));
         assert!(!p.can_edit_case(UserRole::Auditor, id, lead, Some(AccessLevel::Edit)));
     }
@@ -279,7 +289,12 @@ mod tests {
         let p = AccessPolicy::new();
         let id = Uuid::new_v4();
         let lead = Uuid::new_v4();
-        for role in [UserRole::InvestigatingOfficer, UserRole::Prosecutor, UserRole::CourtClerk, UserRole::ForensicAnalyst] {
+        for role in [
+            UserRole::InvestigatingOfficer,
+            UserRole::Prosecutor,
+            UserRole::CourtClerk,
+            UserRole::ForensicAnalyst,
+        ] {
             assert!(!p.can_read_case(role, id, lead, None));
             assert!(!p.can_comment_case(role, id, lead, None));
             assert!(!p.can_upload_case(role, id, lead, None));
@@ -291,7 +306,10 @@ mod tests {
     fn lead_officer_has_edit() {
         let p = AccessPolicy::new();
         let id = Uuid::new_v4();
-        assert_eq!(p.effective_case_access(UserRole::InvestigatingOfficer, id, id, None), Some(AccessLevel::Edit));
+        assert_eq!(
+            p.effective_case_access(UserRole::InvestigatingOfficer, id, id, None),
+            Some(AccessLevel::Edit)
+        );
         assert!(p.can_edit_case(UserRole::InvestigatingOfficer, id, id, None));
     }
 
@@ -314,38 +332,117 @@ mod tests {
         let p = AccessPolicy::new();
         // No access and no share.
         for role in ROLES {
-            assert!(!p.can_read_classification(role, None, ClassificationLevel::Public, false, false));
+            assert!(!p.can_read_classification(
+                role,
+                None,
+                ClassificationLevel::Public,
+                false,
+                false
+            ));
         }
         // Public / confidential need case access or active share.
         for role in ROLES {
-            assert!(p.can_read_classification(role, Some(AccessLevel::View), ClassificationLevel::Public, false, false));
-            assert!(p.can_read_classification(role, None, ClassificationLevel::Confidential, false, true));
+            assert!(p.can_read_classification(
+                role,
+                Some(AccessLevel::View),
+                ClassificationLevel::Public,
+                false,
+                false
+            ));
+            assert!(p.can_read_classification(
+                role,
+                None,
+                ClassificationLevel::Confidential,
+                false,
+                true
+            ));
         }
         // Secret needs lead, admin, auditor, or EDIT membership.
-        assert!(!p.can_read_classification(UserRole::InvestigatingOfficer, Some(AccessLevel::Upload), ClassificationLevel::Secret, false, false));
-        assert!(p.can_read_classification(UserRole::InvestigatingOfficer, Some(AccessLevel::Edit), ClassificationLevel::Secret, false, false));
-        assert!(p.can_read_classification(UserRole::InvestigatingOfficer, Some(AccessLevel::Edit), ClassificationLevel::Secret, true, false));
-        assert!(p.can_read_classification(UserRole::Admin, Some(AccessLevel::Edit), ClassificationLevel::Secret, false, false));
-        assert!(p.can_read_classification(UserRole::Auditor, Some(AccessLevel::View), ClassificationLevel::Secret, false, false));
+        assert!(!p.can_read_classification(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Upload),
+            ClassificationLevel::Secret,
+            false,
+            false
+        ));
+        assert!(p.can_read_classification(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Edit),
+            ClassificationLevel::Secret,
+            false,
+            false
+        ));
+        assert!(p.can_read_classification(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Edit),
+            ClassificationLevel::Secret,
+            true,
+            false
+        ));
+        assert!(p.can_read_classification(
+            UserRole::Admin,
+            Some(AccessLevel::Edit),
+            ClassificationLevel::Secret,
+            false,
+            false
+        ));
+        assert!(p.can_read_classification(
+            UserRole::Auditor,
+            Some(AccessLevel::View),
+            ClassificationLevel::Secret,
+            false,
+            false
+        ));
         // A share alone does not grant secret access to a non-cleared user.
-        assert!(!p.can_read_classification(UserRole::Prosecutor, None, ClassificationLevel::Secret, false, true));
-        assert!(!p.can_read_classification(UserRole::ForensicAnalyst, Some(AccessLevel::Upload), ClassificationLevel::Secret, false, true));
+        assert!(!p.can_read_classification(
+            UserRole::Prosecutor,
+            None,
+            ClassificationLevel::Secret,
+            false,
+            true
+        ));
+        assert!(!p.can_read_classification(
+            UserRole::ForensicAnalyst,
+            Some(AccessLevel::Upload),
+            ClassificationLevel::Secret,
+            false,
+            true
+        ));
     }
 
     #[test]
     fn secret_upload_requires_edit() {
         let p = AccessPolicy::new();
-        assert!(!p.can_create_document(UserRole::InvestigatingOfficer, Some(AccessLevel::Upload), ClassificationLevel::Secret));
-        assert!(p.can_create_document(UserRole::InvestigatingOfficer, Some(AccessLevel::Edit), ClassificationLevel::Secret));
-        assert!(p.can_create_document(UserRole::ForensicAnalyst, Some(AccessLevel::Upload), ClassificationLevel::Confidential));
-        assert!(!p.can_create_document(UserRole::Auditor, Some(AccessLevel::View), ClassificationLevel::Public));
+        assert!(!p.can_create_document(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Upload),
+            ClassificationLevel::Secret
+        ));
+        assert!(p.can_create_document(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Edit),
+            ClassificationLevel::Secret
+        ));
+        assert!(p.can_create_document(
+            UserRole::ForensicAnalyst,
+            Some(AccessLevel::Upload),
+            ClassificationLevel::Confidential
+        ));
+        assert!(!p.can_create_document(
+            UserRole::Auditor,
+            Some(AccessLevel::View),
+            ClassificationLevel::Public
+        ));
     }
 
     #[test]
     fn approvals_only_for_three_roles() {
         let p = AccessPolicy::new();
         for role in ROLES {
-            let expected = matches!(role, UserRole::Admin | UserRole::Prosecutor | UserRole::CourtClerk);
+            let expected = matches!(
+                role,
+                UserRole::Admin | UserRole::Prosecutor | UserRole::CourtClerk
+            );
             assert_eq!(p.can_approve(role), expected, "{role:?}");
         }
     }
@@ -354,21 +451,57 @@ mod tests {
     fn shares_respect_revocation_expiry_and_level() {
         let p = AccessPolicy::new();
         let now = Utc::now();
-        assert_eq!(p.active_share_access(None, None, AccessLevel::View, now), Some(AccessLevel::View));
-        assert_eq!(p.active_share_access(None, Some(now + Duration::hours(1)), AccessLevel::Comment, now), Some(AccessLevel::Comment));
-        assert_eq!(p.active_share_access(Some(now), None, AccessLevel::View, now), None);
-        assert_eq!(p.active_share_access(None, Some(now - Duration::seconds(1)), AccessLevel::View, now), None);
-        assert_eq!(p.active_share_access(None, None, AccessLevel::Edit, now), None);
-        assert_eq!(p.active_share_access(None, None, AccessLevel::Upload, now), None);
+        assert_eq!(
+            p.active_share_access(None, None, AccessLevel::View, now),
+            Some(AccessLevel::View)
+        );
+        assert_eq!(
+            p.active_share_access(
+                None,
+                Some(now + Duration::hours(1)),
+                AccessLevel::Comment,
+                now
+            ),
+            Some(AccessLevel::Comment)
+        );
+        assert_eq!(
+            p.active_share_access(Some(now), None, AccessLevel::View, now),
+            None
+        );
+        assert_eq!(
+            p.active_share_access(
+                None,
+                Some(now - Duration::seconds(1)),
+                AccessLevel::View,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            p.active_share_access(None, None, AccessLevel::Edit, now),
+            None
+        );
+        assert_eq!(
+            p.active_share_access(None, None, AccessLevel::Upload, now),
+            None
+        );
     }
 
     #[test]
     fn comment_permissions() {
         let p = AccessPolicy::new();
-        assert!(p.can_comment_document(UserRole::InvestigatingOfficer, Some(AccessLevel::Comment), None));
+        assert!(p.can_comment_document(
+            UserRole::InvestigatingOfficer,
+            Some(AccessLevel::Comment),
+            None
+        ));
         assert!(p.can_comment_document(UserRole::Prosecutor, None, Some(AccessLevel::Comment)));
         assert!(!p.can_comment_document(UserRole::Prosecutor, None, Some(AccessLevel::View)));
-        assert!(!p.can_comment_document(UserRole::Auditor, Some(AccessLevel::Edit), Some(AccessLevel::Comment)));
+        assert!(!p.can_comment_document(
+            UserRole::Auditor,
+            Some(AccessLevel::Edit),
+            Some(AccessLevel::Comment)
+        ));
     }
 
     #[test]

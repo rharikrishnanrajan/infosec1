@@ -79,9 +79,9 @@ fn parse_u16_opt(name: &str) -> Result<Option<u16>, ConfigError> {
 fn parse_i64_or(name: &str, default: i64, min: i64, max: i64) -> Result<i64, ConfigError> {
     match var(name) {
         Some(v) => {
-            let parsed = v
-                .parse::<i64>()
-                .map_err(|_| ConfigError::Invalid(name.to_string(), "not a valid number".to_string()))?;
+            let parsed = v.parse::<i64>().map_err(|_| {
+                ConfigError::Invalid(name.to_string(), "not a valid number".to_string())
+            })?;
             if parsed < min || parsed > max {
                 return Err(ConfigError::Invalid(
                     name.to_string(),
@@ -168,8 +168,11 @@ impl Config {
         // Collect FILE_ENCRYPTION_KEY_<ID> values through the environment. For the
         // lookup-based constructor we also probe the active key name explicitly.
         let mut key_names: Vec<String> = Vec::new();
-        if let Some(active_upper) = std::env::var("FILE_ENCRYPTION_ACTIVE_KEY_ID").ok() {
-            key_names.push(format!("FILE_ENCRYPTION_KEY_{}", active_upper.trim().to_ascii_uppercase()));
+        if let Ok(active_upper) = std::env::var("FILE_ENCRYPTION_ACTIVE_KEY_ID") {
+            key_names.push(format!(
+                "FILE_ENCRYPTION_KEY_{}",
+                active_upper.trim().to_ascii_uppercase()
+            ));
         }
         key_names.push(format!(
             "FILE_ENCRYPTION_KEY_{}",
@@ -190,8 +193,7 @@ impl Config {
             if id.is_empty() {
                 continue;
             }
-            let bytes = decode_b64(&raw)
-                .map_err(|e| ConfigError::Invalid(name.clone(), e))?;
+            let bytes = decode_b64(&raw).map_err(|e| ConfigError::Invalid(name.clone(), e))?;
             let arr: [u8; 32] = bytes.try_into().map_err(|_| {
                 ConfigError::Invalid(name.clone(), "must decode to exactly 32 bytes".to_string())
             })?;
@@ -302,7 +304,8 @@ impl Config {
 
         let reset_token_minutes = parse_i64_or("APP_RESET_TOKEN_MINUTES", 30, 1, 1440)?;
         let invite_token_hours = parse_i64_or("APP_INVITE_TOKEN_HOURS", 72, 1, 720)?;
-        let access_token_minutes = parse_i64_or("APP_ACCESS_TOKEN_MINUTES", DEFAULT_TOKEN_MINUTES, 5, 1440)?;
+        let access_token_minutes =
+            parse_i64_or("APP_ACCESS_TOKEN_MINUTES", DEFAULT_TOKEN_MINUTES, 5, 1440)?;
 
         let admin_email = get("ADMIN_EMAIL");
         let admin_password = get("ADMIN_PASSWORD");
@@ -354,7 +357,10 @@ mod tests {
     fn base_vars() -> HashMap<String, String> {
         let mut vars = HashMap::new();
         vars.insert("APP_ENV".into(), "dev".into());
-        vars.insert("DATABASE_URL".into(), "postgres://user:pass@localhost:5432/db?sslmode=require".into());
+        vars.insert(
+            "DATABASE_URL".into(),
+            "postgres://user:pass@localhost:5432/db?sslmode=require".into(),
+        );
         vars.insert("SUPABASE_URL".into(), "https://example.supabase.co".into());
         vars.insert("SUPABASE_SECRET_KEY".into(), "secret".into());
         vars.insert("SUPABASE_BUCKET".into(), "documents".into());
@@ -362,7 +368,10 @@ mod tests {
         vars.insert("FILE_ENCRYPTION_ACTIVE_KEY_ID".into(), "k1".into());
         vars.insert("FILE_ENCRYPTION_KEY_K1".into(), b64(&[1u8; 32]));
         vars.insert("APP_FRONTEND_URL".into(), "http://localhost:5173".into());
-        vars.insert("APP_CORS_ALLOWED_ORIGINS".into(), "http://localhost:5173".into());
+        vars.insert(
+            "APP_CORS_ALLOWED_ORIGINS".into(),
+            "http://localhost:5173".into(),
+        );
         vars
     }
 
@@ -399,7 +408,10 @@ mod tests {
         let mut vars = base_vars();
         vars.insert("APP_ENV".into(), "prod".into());
         vars.insert("APP_FRONTEND_URL".into(), "https://infosec.example".into());
-        vars.insert("APP_CORS_ALLOWED_ORIGINS".into(), "https://infosec.example".into());
+        vars.insert(
+            "APP_CORS_ALLOWED_ORIGINS".into(),
+            "https://infosec.example".into(),
+        );
         vars.insert("APP_MAIL_MODE".into(), "log".into());
         assert!(matches!(
             Config::from_lookup(&|k| vars.get(k).cloned()),
@@ -412,7 +424,10 @@ mod tests {
         let mut vars = base_vars();
         vars.insert("APP_ENV".into(), "prod".into());
         vars.insert("APP_FRONTEND_URL".into(), "https://infosec.example".into());
-        vars.insert("APP_CORS_ALLOWED_ORIGINS".into(), "https://infosec.example".into());
+        vars.insert(
+            "APP_CORS_ALLOWED_ORIGINS".into(),
+            "https://infosec.example".into(),
+        );
         vars.insert("APP_MAIL_MODE".into(), "smtp".into());
         assert!(matches!(
             Config::from_lookup(&|k| vars.get(k).cloned()),

@@ -138,21 +138,6 @@ pub async fn request_approval(
             "You do not have permission to request approval for this document",
         ));
     }
-    let Some(version_id) = ctx.doc.current_version_id else {
-        return Err(AppError::conflict("This document has no version to approve"));
-    };
-    let existing_pending: Option<Uuid> = sqlx::query_scalar(
-        "select id from approvals where document_id = $1 and status = 'PENDING' limit 1",
-    )
-    .bind(document_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    if existing_pending.is_some() || ctx.doc.approval_status == ApprovalStatus::Pending {
-        return Err(AppError::conflict_code(
-            "An approval request is already pending for this document",
-            "APPROVAL_PENDING",
-        ));
-    }
     if let Some(reviewer_id) = req.reviewer_id {
         let reviewer = repository::find_user_by_id(&state.pool, reviewer_id)
             .await?
@@ -169,10 +154,32 @@ pub async fn request_approval(
     }
     let approval_id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
-    sqlx::query("select id from documents where id = $1 for update")
-        .bind(document_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let doc_state: Option<(ApprovalStatus, Option<Uuid>)> = sqlx::query_as(
+        "select approval_status, current_version_id from documents where id = $1 for update",
+    )
+    .bind(document_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((doc_status, current_version_id)) = doc_state else {
+        return Err(AppError::not_found("Document not found"));
+    };
+    let Some(version_id) = current_version_id else {
+        return Err(AppError::conflict(
+            "This document has no version to approve",
+        ));
+    };
+    let existing_pending: Option<Uuid> = sqlx::query_scalar(
+        "select id from approvals where document_id = $1 and status = 'PENDING' limit 1",
+    )
+    .bind(document_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if existing_pending.is_some() || doc_status == ApprovalStatus::Pending {
+        return Err(AppError::conflict_code(
+            "An approval request is already pending for this document",
+            "APPROVAL_PENDING",
+        ));
+    }
     sqlx::query(
         "insert into approvals (id, document_id, version_id, requested_by, reviewer_id, status) \
          values ($1, $2, $3, $4, $5, 'PENDING')",
@@ -289,13 +296,11 @@ async fn decide(
     approve: bool,
     comment: Option<String>,
 ) -> Result<Json<ApprovalDto>, AppError> {
-    let approval = sqlx::query_as::<_, Approval>(
-        "select * from approvals where id = $1",
-    )
-    .bind(approval_id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::not_found("Approval not found"))?;
+    let approval = sqlx::query_as::<_, Approval>("select * from approvals where id = $1")
+        .bind(approval_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::not_found("Approval not found"))?;
     let ctx = load_document_for_user(state, user, ip, approval.document_id).await?;
     if !state.policy.can_approve(user.role) {
         return Err(AppError::forbidden(
@@ -429,5 +434,13 @@ pub async fn reject_approval(
     ApiPath(approval_id): ApiPath<Uuid>,
     ApiJson(req): ApiJson<RejectRequest>,
 ) -> Result<Json<ApprovalDto>, AppError> {
-    decide(&state, &user, &ClientIp(ip), approval_id, false, req.comment).await
+    decide(
+        &state,
+        &user,
+        &ClientIp(ip),
+        approval_id,
+        false,
+        req.comment,
+    )
+    .await
 }

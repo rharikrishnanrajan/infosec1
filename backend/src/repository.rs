@@ -10,7 +10,10 @@ pub async fn find_user_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, sq
         .await
 }
 
-pub async fn find_user_by_identifier(pool: &PgPool, identifier: &str) -> Result<Option<User>, sqlx::Error> {
+pub async fn find_user_by_identifier(
+    pool: &PgPool,
+    identifier: &str,
+) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as::<_, User>(
         "select * from users where lower(email) = lower($1) or badge_id = $1 order by case when lower(email)=lower($1) then 0 else 1 end limit 1",
     )
@@ -126,9 +129,11 @@ pub async fn active_share_access(
 }
 
 pub async fn count_unread_notifications(pool: &PgPool, user_id: Uuid) -> Result<i64, sqlx::Error> {
-    let row = sqlx::query("select count(*)::bigint as c from notifications where user_id = $1 and read_at is null")
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?;
+    let row = sqlx::query(
+        "select count(*)::bigint as c from notifications where user_id = $1 and read_at is null",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
     row.try_get("c")
 }
