@@ -143,6 +143,34 @@ pub async fn resolve_document_context(
     })
 }
 
+/// Outcome of a document read-access check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentAccessDecision {
+    Allow,
+    /// The caller has no relationship to the document: report 404 without revealing it.
+    NotFound,
+    /// The caller can see that the document exists but is not cleared for it: 403 + audit.
+    ForbiddenAudited,
+}
+
+/// Pure access decision for a document, following the API contract: a document the caller
+/// has no relationship with is reported as 404; a document in a case the caller can access
+/// (or shared with the caller) whose classification/clearance check fails is 403 with an
+/// audit entry.
+pub fn document_access_decision(
+    case_access: Option<AccessLevel>,
+    has_active_share: bool,
+    can_view: bool,
+) -> DocumentAccessDecision {
+    if can_view {
+        DocumentAccessDecision::Allow
+    } else if case_access.is_none() && !has_active_share {
+        DocumentAccessDecision::NotFound
+    } else {
+        DocumentAccessDecision::ForbiddenAudited
+    }
+}
+
 /// Loads a document and enforces read access. Following the API contract, a document the
 /// caller has no relationship with is reported as 404; a document in a case the caller can
 /// access but whose classification/clearance check fails is 403 with an audit entry.
@@ -156,22 +184,61 @@ pub async fn load_document_for_user(
         .await?
         .ok_or_else(|| AppError::not_found("Document not found"))?;
     let ctx = resolve_document_context(state, user, doc).await?;
-    if !ctx.can_view {
-        if ctx.case_info.effective.is_none() && ctx.share.is_none() {
-            return Err(AppError::not_found("Document not found"));
+    match document_access_decision(ctx.case_info.effective, ctx.share.is_some(), ctx.can_view) {
+        DocumentAccessDecision::Allow => Ok(ctx),
+        DocumentAccessDecision::NotFound => Err(AppError::not_found("Document not found")),
+        DocumentAccessDecision::ForbiddenAudited => {
+            state
+                .audit
+                .log(
+                    NewAudit::action("ACCESS_DENIED")
+                        .user(user.id, &user.email)
+                        .entity("DOCUMENT", document_id)
+                        .case(Some(ctx.doc.case_id))
+                        .details(
+                            json!({"resource": "DOCUMENT", "reason": "classification or access denied"}),
+                        )
+                        .ip(ip.0.clone()),
+                )
+                .await?;
+            Err(AppError::forbidden(
+                "You do not have access to this document",
+            ))
         }
-        state
-            .audit
-            .log(NewAudit::action("ACCESS_DENIED")
-                .user(user.id, &user.email)
-                .entity("DOCUMENT", document_id)
-                .case(Some(ctx.doc.case_id))
-                .details(json!({"resource": "DOCUMENT", "reason": "classification or access denied"}))
-                .ip(ip.0.clone()))
-            .await?;
-        return Err(AppError::forbidden(
-            "You do not have access to this document",
-        ));
     }
-    Ok(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outsider_document_gets_404_and_known_but_denied_gets_403() {
+        // No case membership and no share: do not reveal that the document exists.
+        assert_eq!(
+            document_access_decision(None, false, false),
+            DocumentAccessDecision::NotFound
+        );
+        // Case member without SECRET clearance (VIEW/UPLOAD/COMMENT): 403 + audit.
+        for level in [AccessLevel::View, AccessLevel::Comment, AccessLevel::Upload] {
+            assert_eq!(
+                document_access_decision(Some(level), false, false),
+                DocumentAccessDecision::ForbiddenAudited
+            );
+        }
+        // A share alone is not enough for SECRET, but the caller knows the document exists.
+        assert_eq!(
+            document_access_decision(None, true, false),
+            DocumentAccessDecision::ForbiddenAudited
+        );
+        // Allowed reads pass through.
+        assert_eq!(
+            document_access_decision(Some(AccessLevel::View), false, true),
+            DocumentAccessDecision::Allow
+        );
+        assert_eq!(
+            document_access_decision(None, true, true),
+            DocumentAccessDecision::Allow
+        );
+    }
 }

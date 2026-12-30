@@ -143,9 +143,6 @@ pub async fn require_auth_legal_admin(
 ) -> Result<Response, AppError> {
     let token = request_token(&req)?;
     let user = authenticate_token(&state, &token).await?;
-    if !state.policy.can_manage_users(user.role) {
-        return Err(AppError::forbidden("Administrator access required"));
-    }
     let accepted = state
         .audit
         .latest_legal_acceptance(
@@ -160,6 +157,9 @@ pub async fn require_auth_legal_admin(
             "LEGAL_ACCEPTANCE_REQUIRED",
         )
         .into_response());
+    }
+    if !state.policy.can_manage_users(user.role) {
+        return Err(AppError::forbidden("Administrator access required"));
     }
     req.extensions_mut().insert(user);
     Ok(next.run(req).await)
