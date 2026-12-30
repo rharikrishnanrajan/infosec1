@@ -1,0 +1,20 @@
+# Infosec progress
+
+## Session 2026-12-30
+
+### Before-writing-code checks
+- Read `prompts/00_RUN_ALL_PROMPT.md`, all prompts (`01`–`05`), `README.md`, `PROGRESS.md`, `sql/infosec_supabase.sql`.
+- Found `docs/` and `legal/` missing from `D:\infosec`; stopped before writing code.
+- Tool check: `rustc` 1.100.1, `cargo` 1.100.1, Docker 29.10.2, Docker Compose v5.8.1 installed; `wasm32-unknown-unknown` target and `trunk` missing.
+
+### User-directed setup steps
+- Confirmed `D:\Infoveri\docs` and `D:\Infoveri\legal` exist; copied both directories into `D:\infosec\docs` and `D:\infosec\legal` (copied verbatim; did not copy `D:\Infoveri\.env`).
+  - `docs/API_CONTRACT.md`
+  - `docs/DESIGN.md`
+  - `docs/SECURITY.md`, `docs/SECURITY_REPORT.md`, `docs/THREAT_MODEL.md` (copied as part of the docs directory)
+  - `legal/TERMS_AND_CONDITIONS.md`, `legal/PRIVACY_POLICY.md`
+- Installed Rust target `wasm32-unknown-unknown` with `rustup target add wasm32-unknown-unknown`.
+- Started `cargo install trunk --locked` (in progress).
+- Created `.env.example` with empty values and one comment per variable.
+- Moved existing prototype `backend/` and `frontend/` to `_prototype_backup/backend` and `_prototype_backup/frontend` (not deleted).
+- Not started: Phase 1 (waiting for approval of documents, confirmation that `sql/infosec_supabase.sql` ran, and confirmation that `.env` is filled).
